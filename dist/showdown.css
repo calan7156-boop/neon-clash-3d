@@ -1,0 +1,223 @@
+.arcade-on {
+  --green:#ffce36;
+  --blue:#47e6ff;
+  --ak-lime:#ffce36;
+  --paper:#fff6e0;
+  background:#07080b;
+  color:var(--paper);
+}
+.arcade-on .top-inner {width:94%;max-width:none}
+.arcade-on .topbar {
+  background:#090a0f; border:0; height:56px;
+}
+.arcade-on :is(.brand,.top-button) {color:var(--paper)}
+.arcade-on .top-button {font-size:14px}
+.arcade-on .top-button:hover {color:var(--green)}
+.arcade-on .nav-current,.arcade-on .top-inner>.nav-divider,.btn-arrow {display:none}
+.arcade-on .brand-icon {background:var(--green);color:#101016;transform:skew(-11deg)}
+.arcade-on .brand-faint {color:var(--green)}
+.arcade-on .ak-stage {border:none;box-shadow:none;background:#090a10}
+.arcade-on .ak-stage:before,.arcade-on .ak-stage:after {display:none}
+.arcade-on:not(.touch-match) #ak-shell {width:100%;max-width:none;padding:0}
+.arcade-on .ak-bottom {padding:0 3%;min-height:42px}
+.arcade-on .ak-bottom :is(button,span,kbd) {font-size:12px}
+.arcade-on .ak-bottom kbd {height:20px;padding-inline:5px}
+body[data-arcade-page=menu] .topbar,body[data-arcade-page=menu] .ak-bottom {
+  position:absolute;inset:0 0 auto;z-index:10;background:linear-gradient(#05060bcc,transparent);
+  height:clamp(54px,9vh,85px);
+}
+body[data-arcade-page=menu] .ak-bottom {
+  inset:auto 0 0;background:linear-gradient(transparent,#06070be0);
+  padding-left:6vw;pointer-events:none;height:8vh;
+}
+body[data-arcade-page=menu] .ak-keytips>span {color:#efe7d8}
+body[data-arcade-page=menu] .ak-keytips kbd {background:#17171ab8;color:#ffe398;border-color:#686050}
+.arcade-on .ak-stage[data-page=menu] {
+  height:100svh;min-height:340px;max-height:none;
+  background:#08090d url('./clash.jpg?v=6') 68% center/cover no-repeat;
+}
+.ak-stage[data-page=menu] .ak-vignette {
+  background:linear-gradient(90deg,rgba(6,6,10,.54),rgba(7,7,12,.22) 28%,transparent 54%);
+}
+.ak-menu {
+  display:flex;flex-direction:column;justify-content:center;align-items:flex-start;
+  padding:4vh 0 2vh 6vw;gap:clamp(26px,5.4vh,70px);
+}
+.ak-menu .ak-menu-logo,.ak-menu .ak-modes {position:relative;inset:auto;transform:none}
+.ak-menu .ak-menu-logo {width:min(34vw,63vh,650px);transform:rotate(-4deg);isolation:isolate}
+.ak-menu .ak-menu-logo h1 {margin:0;max-width:none;width:100%}
+.arcade-on .ak-menu .ak-menu-logo #wordmark {
+  width:100%;filter:drop-shadow(-3px 5px 0 #08080c) drop-shadow(0 6px 18px #06060aa1);
+}
+.ak-menu .ak-menu-logo p {
+  width:74%;margin:-.2em 0 0 5%;padding:.15em 0 .23em;
+  font:1000 italic clamp(18px,min(2.3vw,4.3vh),48px)/1.22 var(--ui);letter-spacing:.43em;
+  color:#fff8df;position:relative;text-shadow:2px 2px #7c160c;
+}
+.ak-menu-logo p:before {
+  content:"";position:absolute;inset:-3% -2%;background:#e83312;z-index:-1;
+  clip-path:polygon(2% 10%,20% 7%,9% 2%,99% 5%,95% 20%,100% 18%,93% 64%,96% 65%,86% 90%,99% 91%,11% 98%,18% 91%,0 95%,7% 75%,1% 77%,9% 38%,0 42%,11% 21%);
+}
+.ak-menu .ak-modes {width:min(30.5vw,53vh,520px);gap:clamp(7px,1.35vh,18px)}
+.ak-menu .ak-mode {
+  grid-template-columns:auto 1fr auto;gap:1.15em;
+  min-height:clamp(48px,8vh,88px);padding:0 8% 0 7%;color:#fffaed;
+  font-size:clamp(15px,min(1.6vw,3vh),27px);
+  transition:translate .16s,filter .16s;
+}
+.ak-menu .ak-mode:before,.ak-menu .ak-mode:after {
+  clip-path:polygon(3% 1%,100% 0,97% 85%,92% 86%,96% 96%,0 100%,1% 62%,0 59%);
+  background:linear-gradient(100deg,#c7bb9b88,#eee6cc44);
+}
+.ak-menu .ak-mode:after {background:linear-gradient(105deg,#14151a,#131319ea);inset:1px 2px 2px}
+.ak-mode b {font:950 italic 1em var(--ui);letter-spacing:.12em;white-space:nowrap}
+.ak-mode small {font:800 italic .56em var(--mono);letter-spacing:.09em;opacity:.82;white-space:nowrap}
+.ak-menu .ak-mode-icon .ico {width:1.3em;height:1.3em;stroke-width:2.2}
+.ak-menu .ak-modes .ak-mode:is(:hover,:focus-visible),
+.ak-menu .ak-modes:not(:has(:hover,:focus-visible)) .ak-mode.featured {
+  color:#121013;translate:3% 0;filter:drop-shadow(-4px 4px #bc3116);
+}
+.ak-menu .ak-modes .ak-mode:is(:hover,:focus-visible):before,
+.ak-menu .ak-modes:not(:has(:hover,:focus-visible)) .featured:before {
+  background:linear-gradient(103deg,#ffdf55,#ffc52c 82%,#ff981a);
+  clip-path:polygon(1% 4%,14% 3%,7% 0,99% 0,97% 14%,100% 12%,95% 64%,99% 60%,92% 89%,99% 90%,89% 96%,0 100%,2% 86%,0 84%,3% 19%,0 24%);
+}
+.ak-menu .ak-modes .ak-mode:is(:hover,:focus-visible):after,
+.ak-menu .ak-modes:not(:has(:hover,:focus-visible)) .featured:after {
+  background:repeating-linear-gradient(110deg,#17110c 0 4px,transparent 4px 7px);
+  inset:18% 4% 18% auto;width:4%;opacity:.7;
+}
+.ak-menu .ak-modes:has(:hover,:focus-visible) .ak-mode:not(:hover,:focus-visible) {color:var(--paper)}
+.ak-menu .ak-mode small {margin-right:5px}
+.ak-stage:is([data-page=lobby],[data-page=roster],[data-page=loadout]) {
+  height:auto;min-height:calc(100svh - 98px);
+  background:#101016 url('./clash.jpg?v=6') center center/cover;
+}
+.ak-stage:is([data-page=lobby],[data-page=roster],[data-page=loadout]) .ak-vignette {
+  background:linear-gradient(115deg,#120a0be0,#090a10ca 52%,#07141dd9),repeating-linear-gradient(-55deg,#0d1019a1 0 2px,transparent 2px 6px);
+}
+.ak-stage :is(.ak-pick,.ak-load,.ak-lobby) {position:relative;min-height:inherit}
+.ak-lobby-card,#ak-result-box,.arcade-on #guide {
+  background:linear-gradient(125deg,#21232dfc,#0e0f16fa);border:1px solid #787269;
+  box-shadow:-5px 5px #f9b71c; border-radius:0;
+}
+.ak-lobby-card {width:min(450px,92%);padding:clamp(22px,4vw,48px)}
+.ak-lobby-card .room-line button {min-width:42px;min-height:42px}
+.ak-kicker {font-size:13px}
+.ak-scene-title h2,.ak-lobby-card h2 {text-shadow:-3px 3px 0 #b23216}
+.ak-confirm {--edge:#f8c348;--front:linear-gradient(110deg,#ffdf57,#ffb11c);font-size:17px}
+.ak-confirm,.ak-text-btn,.ak-choices button {min-height:43px}
+.ak-portrait-slot .ak-portrait-graphic {inset:0}
+.ak-portrait-slot .ak-portrait-graphic canvas,.ak-cast-btn canvas,.ak-kit-title canvas {object-fit:cover}
+.ak-portrait-slot .ak-fighter-slab {transform:skew(-3deg);border-bottom:5px solid var(--char)}
+.ak-portrait-slot.right .ak-fighter-slab {transform:skew(3deg)}
+.ak-fighter-caption {background:linear-gradient(0deg,#08090c 10%,#08090c99 68%,transparent);padding-top:14%}
+.ak-fighter-caption strong {color:#fff7e6}
+#art-note {color:#ffdd78;font:700 14px var(--ui);text-align:center;white-space:nowrap}
+.ak-seats button[aria-pressed=true],.ak-choices button[aria-pressed=true],#ak-stage-tiles .arena-btn[aria-pressed=true] {
+  background:#3a2b19;border-color:#ffcd3b;color:#ffdb57;
+}
+.ak-cast-btn:hover:not(:disabled) {border-color:white}
+.ak-kit,.ak-kit-title,.ak-arena-pick {border-color:#777477}
+.ak-kit-title canvas {width:92px}
+.ak-kit-title>strong {font-size:14px}
+#ak-stage-tiles .arena-btn canvas {image-rendering:auto}
+#ak-stage-tiles .arena-btn strong {font-size:14px}
+.arcade-on #guide .binding {font-size:12px}
+.ak-lobby-card #network-info,.arcade-on #guide p {font-size:14px}
+.arcade-on:not(.touch-match) #cabinet .monitor-top {display:none}
+.arcade-on:not(.touch-match) #cabinet .screen {height:calc(100dvh - 130px);width:100%;aspect-ratio:auto}
+.arcade-on:not(.touch-match) #cabinet:is(:fullscreen,.full-view) .screen {height:calc(100dvh - 32px)}
+.arcade-on #cabinet .screen:after {
+  content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:linear-gradient(#060711aa,transparent 23%,transparent 84%,#04040a77);
+}
+.arcade-on .fighter-hud.one {--player:#ff713f}
+.arcade-on .fighter-hud.two {--player:#51eaff}
+.arcade-on .fighter-hud .health {border-color:#fffbdf;box-shadow:0 3px 0 #161115}
+.arcade-on .fighter-hud .points i {width:clamp(7px,1vw,15px);height:clamp(7px,1vw,15px);border-color:#fff9}
+.arcade-on .clock strong {color:#ffdf68;-webkit-text-stroke:1px #0b0910;text-shadow:0 3px 0 #100915}
+.arcade-on .clock span {font-size:12px;color:white;text-shadow:1px 2px #000}
+.arcade-on .announcement strong {font-size:clamp(45px,9vw,145px);color:#ffce38;text-shadow:-4px 5px #bd3419,-7px 8px #110d12}
+.art-meter {display:flex;gap:8px;align-items:center;color:white;font:italic 800 clamp(10px,1.2vw,17px) var(--ui);text-shadow:0 1px 3px #000}
+.two .art-meter {flex-direction:row-reverse}
+.art-meter>div {width:44%;height:clamp(7px,.88vw,14px);background:#131322;border:1px solid #fffc;transform:skew(-17deg);padding:1px}
+.art-meter i {display:block;height:100%;background:var(--player)}
+.two .art-meter i {margin-left:auto}
+.art-meter.full i {background:#ffe746;box-shadow:0 0 9px gold}
+.art-meter.full {color:#ffe746}
+.combo-count {position:absolute;left:4%;top:29%;font:italic 1000 clamp(20px,3.3vw,58px) var(--display);color:#ffde4c;text-shadow:-3px 3px #981e0a,1px 2px #06050b;z-index:2;pointer-events:none}
+.combo-count.p1 {left:auto;right:4%}
+.tc-actions {grid-template-areas:"jump special attack" "guard dash attack"}
+.tc-special {grid-area:special;color:#ffdd76;border-color:#da9a26;flex-direction:column}
+.tc-key.tc-jump {flex-direction:column}
+.tc-special.charged {color:#1c1420;background:#ffcd38}
+.touch-match .art-meter {gap:3px;font-size:10px}
+.touch-match .art-meter>div {height:6px}
+.touch-match .tc-player[data-seat="1"] {--tc-color:#ff945f}
+@media (max-aspect-ratio: 6/5) {
+  .ak-menu .ak-menu-logo {width:43vw}
+  .ak-menu .ak-modes {width:38vw}
+  .arcade-on .ak-stage[data-page=menu] {background-position:60% center}
+}
+@media (max-aspect-ratio: 4/5) {
+  .arcade-on .ak-stage[data-page=menu] {background-size:auto 60%;background-position:84% 0;min-height:550px}
+  .ak-stage[data-page=menu] .ak-vignette {background:linear-gradient(transparent 28%,#09091066 41%,#09090e 60%,#09090e)}
+  .ak-menu {align-items:center;justify-content:flex-end;padding:0 0 max(6svh,36px);gap:3svh}
+  .ak-menu .ak-menu-logo {width:min(67vw,40svh)}
+  .ak-menu .ak-modes {width:min(78vw,48svh)}
+  .ak-menu .ak-mode {min-height:clamp(46px,7svh,74px);font-size:clamp(16px,2.4svh,24px)}
+  body[data-arcade-page=menu] .ak-bottom {display:none}
+  .ak-menu .ak-menu-logo p {font-size:clamp(16px,2.5svh,27px)}
+}
+@media(max-width:740px) {
+  .arcade-on .top-button {font-size:12px}
+  .arcade-on .topbar {height:46px}
+  .ak-menu .ak-mode {gap:.64em}
+  .ak-menu .ak-mode small {font-size:10px}
+  .ak-kit-title canvas {width:52px}
+  #art-note {font-size:12px}
+  #ak-stage-tiles .arena-btn strong {font-size:12px}
+  .ak-stage :is(.ak-pick,.ak-load) {padding-inline:12px}
+  .ak-choices button {font-size:12px}
+}
+@media(max-height:550px) and (orientation:landscape) {
+  .ak-menu {gap:4.5svh;padding-top:9svh}
+  .ak-menu .ak-menu-logo {width:min(31vw,55vh)}
+  .ak-menu .ak-menu-logo p {font-size:14px}
+  .ak-menu .ak-modes {width:min(35vw,68vh);gap:5px}
+  .ak-menu .ak-mode {min-height:clamp(36px,10.5vh,50px);font-size:15px}
+  .ak-stage :is(.ak-pick,.ak-load) {gap:8px}
+  .ak-draft {gap:5px}
+  .ak-confirm,.ak-text-btn,.ak-choices button {min-height:36px}
+  .ak-stage:is([data-page=lobby],[data-page=roster],[data-page=loadout]) {min-height:calc(100svh - 80px)}
+}
+@media(prefers-reduced-motion:no-preference){
+  .ak-page:not([hidden],.ak-match) {animation:enter .2s ease-out}
+  .ak-portrait-slot .ak-fighter-slab canvas {animation:intro .23s ease-out}
+  .announcement:not([hidden]) {animation:impact .24s ease-out}
+  .combo-count:not(:empty) {animation:intro .14s ease-out}
+  @keyframes enter {from{opacity:.1;translate:0 10px}}
+  @keyframes intro {from{opacity:.2;scale:1.12}}
+  @keyframes impact {from{scale:1.55;opacity:.2}}
+}
+#depth {
+  min-height:28px; padding:4px 9px; font:900 italic 14px/1 var(--display);
+  border:1px solid currentColor; transform:skew(-8deg); color:#ebe4d9;
+}
+#depth[aria-pressed=true]{color:#ffda51;background:#281b0b99}
+.arena-depth{pointer-events:none}
+body:has(#depth[aria-pressed=true]) .ak-portrait-slot .ak-portrait-graphic canvas {
+  object-fit:contain; height:94%; top:-3%; filter:drop-shadow(0 8px 10px #0009);
+}
+body:has(#depth[aria-pressed=true]) .ak-portrait-graphic i {
+  background:radial-gradient(ellipse at 50% 50%,color-mix(in srgb,var(--char) 44%,transparent),transparent 71%);
+}
+@media(max-width:600px){
+  .arcade-on .top-inner{gap:5px}
+  .arcade-on .top-actions{gap:9px}
+  .arcade-on .top-actions>.nav-divider{display:none}
+  .arcade-on .top-button#depth{min-height:28px;padding:4px 6px}
+  .arcade-on .topbar .top-button:not(#depth)>span:last-child{display:none}
+  .arcade-on .topbar .top-button:not(#depth){min-width:34px;justify-content:center}
+}

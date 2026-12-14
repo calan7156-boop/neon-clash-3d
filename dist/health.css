@@ -1,0 +1,100 @@
+.hud .fighter-hud .health {
+  position: relative;
+  height: clamp(11px, 1.3vw, 23px);
+  padding: 2px;
+  background: #0a0c18;
+  box-shadow: 0 2px 0 #070713, inset 0 0 0 1px #0009;
+}
+
+.hud .fighter-hud .health > .hp-track {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  margin: 0;
+  background: #292434;
+  transition: none;
+}
+
+.hp-live,
+.hp-trail,
+.hp-marks {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+}
+
+.two .hp-live,
+.two .hp-trail {
+  transform-origin: right center;
+}
+
+.hp-live {
+  background-color: var(--player);
+  background-image: linear-gradient(to bottom, #fff7 0%, #fff1 30%, transparent 55%, #0002 100%);
+}
+
+.hp-trail {
+  background: linear-gradient(to bottom, #fff2c1, #ff9364);
+}
+
+[data-hp-hit="block"] .hp-trail {
+  background: #a3aaba;
+}
+
+.hp-marks {
+  background-image: linear-gradient(to right, transparent calc(100% - 1px), #131323b8 0);
+  background-size: 10% 100%;
+  background-repeat: repeat-x;
+}
+
+.two .hp-marks {
+  transform: scaleX(-1);
+  transform-origin: center;
+}
+
+.hp-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.two .hp-readout {
+  flex-direction: row-reverse;
+}
+
+.hud .fighter-hud .hp-readout > small,
+.hp-loss {
+  font: 750 clamp(11px, 1.05vw, 16px) / 1.1 var(--mono);
+  letter-spacing: .04em;
+  padding: 0;
+  color: var(--player);
+  text-shadow: 0 1px 2px #080511, 1px 0 2px #080511, -1px 0 2px #080511;
+}
+
+.hp-loss {
+  color: #ffd4a8;
+  font-size: clamp(10px, .92vw, 14px);
+}
+
+[data-hp-hit="block"] .hp-loss {
+  color: #c0c8d6;
+}
+
+@media (max-width: 760px), (max-height: 480px) {
+  .hud .fighter-hud .health {
+    height: 10px;
+    padding: 1px;
+    margin-top: 3px;
+  }
+  .hp-readout {
+    margin-top: 3px;
+    gap: 5px;
+  }
+  .hud .fighter-hud .hp-readout > small,
+  .hp-loss {
+    font-size: 10px;
+  }
+}

@@ -1,0 +1,1135 @@
+/* Neon Stick Arena. The entire match is plain data so the host can send snapshots. */
+(() => {
+  'use strict';
+
+  const GROUND = 374;
+  const SPEED = 262;
+  const FIGHTER_SCALE = 1.14;
+  const colors = [
+    { light: '#ff572c', bright: '#ffe6ae', dark: '#ac301b', tint: '255,83,30' },
+    { light: '#5be9fc', bright: '#cefcff', dark: '#346a84', tint: '73,218,249' },
+  ];
+  const characters = [
+    { ...colors[0], plate: '#d66542', edge: '#ffbf8f', low: '#51211c' },
+    { ...colors[1], plate: '#77a1b9', edge: '#c1e8ef', low: '#243c4f' },
+    { light: '#c799ff', bright: '#f3e6ff', dark: '#766092', tint: '190,133,255', plate: '#8d79ad', edge: '#cfbde4', low: '#3c2a50' },
+    { light:'#ffcc39', bright:'#fff2a0', dark:'#9a5f18', tint:'255,192,24', plate:'#bb8329', edge:'#ffdf71', low:'#412811' },
+  ];
+  const arts = [
+    {name:'炎牙', description:'贴身突进 · 击飞', reach:114, windup:.14, active:.16, recovery:.34, damage:18, speed:720, lift:315},
+    {name:'潮汐', description:'远程气浪 · 牵制', reach:0, windup:.21, active:.09, recovery:.32, damage:14, speed:0, lift:120},
+    {name:'雷闪', description:'高速连击 · 追身', reach:115, windup:.09, active:.31, recovery:.29, damage:6, speed:340, lift:55},
+    {name:'震岳', description:'蓄力重击 · 破防', reach:159, windup:.32, active:.13, recovery:.43, damage:23, speed:125, lift:255}
+  ];
+  const reverseArts = [
+    {name:'升焰', description:'腾空挑击', reach:98, windup:.105, active:.21, recovery:.33, damage:16, speed:175, lift:457},
+    {name:'退潮', description:'后撤低波', reach:0, windup:.17, active:.12, recovery:.35, damage:12, speed:0, lift:165},
+    {name:'折影', description:'闪身回斩', reach:109, windup:.205, active:.1, recovery:.32, damage:15, speed:0, lift:145},
+    {name:'金钟', description:'架势反击', reach:174, windup:.40, active:.12, recovery:.31, damage:20, speed:0, lift:240}
+  ];
+  const artFor = p => (p.reverse ? reverseArts : arts)[p.charId];
+  const skills = {
+    dash: { duration: .155, speed: 675, cooldown: .74, evade: .079 },
+    step: { duration: .102, speed: 590, cooldown: .40, evade: .035 },
+  };
+  const weapons = {
+    katana: { name: '光刃', damage: 16, reach: 126, windup: .105, active: .095, recovery: .235 },
+    staff: { name: '脉冲棍', damage: 20, reach: 153, windup: .185, active: .115, recovery: .335 },
+    twin: { name: '双刃', damage: 11, reach: 99, windup: .065, active: .08, recovery: .155 },
+  };
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const mix = (a, b, k) => a + (b - a) * k;
+  const ease = k => k * k * (3 - 2 * k);
+  const point = (a, b, k) => [mix(a[0], b[0], k), mix(a[1], b[1], k)];
+  const bladeLengths = { katana: 76, staff: 92, twin: 43 };
+
+  // Each stroke loads, reaches the opponent on the first active frame, then follows through.
+  // A contact key derives its horizontal grip position from the weapon's actual tip.
+  function key(x, y, angle, lean = 0, drop = 0, plant = 0) {
+    return { grip:[x,y], angle, lean, drop, plant };
+  }
+  const strokes = {
+    katana: [
+      [key(-6,-106,-2.24,-9,3,-5), key(0,-69,-.13,13,6,10), key(0,-64,.19,16,8,13), key(37,-55,.67,11,8,12)],
+      [key(3,-42,.98,-5,9,-3), key(0,-67,-.16,12,5,9), key(0,-77,-.34,16,3,12), key(39,-91,-1.09,8,-2,9)],
+    ],
+    staff: [
+      [key(-9,-69,-.13,-12,9,-6), key(0,-69,-.06,17,8,13), key(0,-68,-.01,19,8,16), key(37,-68,-.09,10,7,12)],
+      [key(-5,-55,.06,-9,11,-5), key(0,-61,-.16,17,10,12), key(0,-62,-.20,19,9,15), key(32,-62,-.30,8,6,8)],
+    ],
+    twin: [
+      [key(5,-90,-1.75,-5,2,-3), key(0,-68,-.20,12,4,7), key(0,-59,.23,14,6,9), key(29,-51,.77,6,5,7)],
+      [key(10,-49,.80,-5,7,-3), key(0,-64,-.24,11,5,8), key(0,-71,-.41,13,2,9), key(30,-85,-1.17,5,1,5)],
+    ],
+  };
+  function blendKey(a,b,k) {
+    return {grip:point(a.grip,b.grip,k),angle:mix(a.angle,b.angle,k),
+      lean:mix(a.lean,b.lean,k),drop:mix(a.drop,b.drop,k),plant:mix(a.plant,b.plant,k)};
+  }
+  function contactKey(p,k) {
+    const staff = p.weapon==='staff';
+    const aim = p.aim || 0;
+    const angle = k.angle + aim * .43;
+    const tipX = bladeLengths[p.weapon] + (staff ? 2 : 3);
+    const tipY = staff ? -1 : -7.2;
+    const projectedTip = tipX*Math.cos(angle) - tipY*Math.sin(angle);
+    return key(weapons[p.weapon].reach/FIGHTER_SCALE-projectedTip,
+      k.grip[1]+aim*12,angle,k.lean,k.drop,k.plant);
+  }
+  function activePose(p,frames,progress) {
+    return contactKey(p,blendKey(frames[1],frames[2],ease(clamp(progress,0,1))));
+  }
+  function attackPose(p,t,rest) {
+    const w = weapons[p.weapon], frames = strokes[p.weapon][p.combo%2 ? 0 : 1];
+    const loaded = frames[0], contact = contactKey(p,frames[1]);
+    const loadTime = w.windup * (p.weapon==='staff' ? .61 : .55);
+    if (t < loadTime) return blendKey(rest,loaded,ease(clamp(t/loadTime,0,1)));
+    if (t < w.windup) return blendKey(loaded,contact,ease((t-loadTime)/(w.windup-loadTime)));
+    if (t < w.windup+w.active) {
+      return activePose(p,frames,(t-w.windup)/w.active);
+    }
+    const through = contactKey(p,frames[2]);
+    const recovery = clamp((t-w.windup-w.active)/w.recovery,0,1);
+    const release = frames[3];
+    return recovery<.33 ? blendKey(through,release,ease(recovery/.33))
+      : blendKey(release,rest,ease((recovery-.33)/.67));
+  }
+
+  function fighter(i, weapon, charId, skill) {
+    return {
+      x: i ? 720 : 280, y: GROUND, vx: 0, vy: 0, facing: i ? -1 : 1,
+      energy: 0, artCool: 0, special: false, ex: false, artBuffer: 0, artHeld: false,
+      reverse: false, queueReverse: false, shifted: false, riposte: false, originX: 0,
+      airborneStrike: false, follow: 0, guardBuffer: 0, guardHeld: false,
+      counter: 0, guardTime: 0, parryCool: 0, hits: 0, streak: 0, chain: 0, strikeIndex: 0,
+      hp: 100, weapon: Object.hasOwn(weapons, weapon) ? weapon : 'katana',
+      charId: Number.isInteger(charId) && characters[charId] ? charId : i,
+      skill: Object.hasOwn(skills, skill) ? skill : i ? 'step' : 'dash',
+      attackTime: -1, attackHit: false, combo: 0, guard: false,
+      dashTime: 0, dashCool: 0, dashDir: 0, jumpHeld: false, dashHeld: false, attackHeld: false,
+      jumpBuffer: 0, dashBuffer: 0, attackBuffer: 0,
+      stun: 0, flash: 0, walk: 0, speed: 0, motion: 0, landing: 0, brace: 0, aim: 0,
+    };
+  }
+
+  function create(weaponIds = ['katana', 'katana'], arena = 0, chars = [0,1], chosenSkills = ['dash','step']) {
+    return {
+      players: [0,1].map(i => fighter(i, weaponIds[i], chars[i], chosenSkills[i])),
+      scores: [0, 0], round: 1, arena, phase: 'countdown', phaseTime: 2.05,
+      timeLeft: 60, winner: -1, effects: [], waves: [], freeze: 0,
+    };
+  }
+
+  function newRound(s) {
+    if (s.winner !== -1) s.round++;
+    s.players = s.players.map((p, i) => fighter(i, p.weapon, p.charId, p.skill));
+    s.phase = 'countdown';
+    s.phaseTime = 2.05;
+    s.timeLeft = 60;
+    s.winner = -1;
+    s.effects = []; s.waves = []; s.freeze = 0;
+  }
+
+  function finishRound(s, events) {
+    const difference = s.players[0].hp - s.players[1].hp;
+    const win = difference === 0 ? -1 : difference > 0 ? 0 : 1;
+    s.winner = win;
+    if (win !== -1) s.scores[win]++;
+    s.phase = 'roundover';
+    s.phaseTime = s.scores.includes(2) ? 1.45 : 2.15;
+    s.players.forEach(p => {
+      p.attackTime=-1; p.special=false; p.ex=false; p.hits=0; p.counter=0;
+      p.finishTime=0;
+      p.finishY=p.y;
+      p.finishX=p.x;
+      p.guard = false; p.speed = 0; p.dashTime = 0; p.motion = 0; p.brace = 0;
+    });
+    events.push({ type: 'round', player: win });
+  }
+
+  function beginAttack(p, target, i, events) {
+    p.airborneStrike = !p.special && (p.y<GROUND-1 || p.vy<0);
+    p.attackTime = 0;
+    p.follow=0;
+    p.attackHit = false;
+    p.aim = p.airborneStrike ? clamp((target.y-p.y+15)/75,-1,1) : clamp((target.y-p.y)/80,-1,1);
+    p.combo++;
+    events.push({ type: 'swing', player: i });
+  }
+
+  function bufferPresses(p,input,dt) {
+    if(input.special && !p.artHeld) {
+      const direction=input.artDir ?? (Number(!!input.right)-Number(!!input.left));
+      p.queueReverse=direction===-p.facing;
+    }
+    p.guardBuffer=input.guard && !p.guardHeld ? .09 : Math.max(0,p.guardBuffer-dt);
+    p.guardHeld=!!input.guard;
+    p.artBuffer = input.special && !p.artHeld ? .18 : Math.max(0,p.artBuffer-dt);
+    p.artHeld = !!input.special;
+    p.jumpBuffer = input.jump && !p.jumpHeld ? .14 : Math.max(0, (p.jumpBuffer || 0) - dt);
+    p.dashBuffer = input.dash && !p.dashHeld ? .125 : Math.max(0, (p.dashBuffer || 0) - dt);
+    p.attackBuffer = input.attack && !p.attackHeld ? .15 : Math.max(0, (p.attackBuffer || 0) - dt);
+    p.jumpHeld = !!input.jump;
+    p.dashHeld = !!input.dash;
+    p.attackHeld = !!input.attack;
+  }
+
+  function moveFighter(p, target, input, dt, i, events) {
+    let art = artFor(p);
+    const w = p.special ? art : weapons[p.weapon];
+    const movementSkill = skills[p.skill] || skills.dash;
+    const direction = Number(!!input.right) - Number(!!input.left);
+    const ground = p.y >= GROUND - .01;
+    bufferPresses(p,input,dt);
+    p.dashCool = Math.max(0, p.dashCool - dt);
+    p.stun = Math.max(0, p.stun - dt);
+    p.flash = Math.max(0, p.flash - dt);
+    p.dashTime = Math.max(0, p.dashTime - dt);
+    p.artCool = Math.max(0,p.artCool-dt);
+    p.parryCool = Math.max(0,p.parryCool-dt);
+    p.follow = Math.max(0,p.follow-dt);
+    p.counter = Math.max(0,p.counter-dt);
+    p.streak = Math.max(0,p.streak-dt);
+    if (!p.streak) p.hits=0;
+    const cancel = !p.special && p.attackHit && p.follow>0 && p.attackTime >= w.windup+w.active;
+    const evadeCancel = cancel && p.dashBuffer>0 && !p.dashCool;
+    const guardCancel = !p.special && p.attackTime>=w.windup+w.active+w.recovery*.68 && input.guard;
+    const nextStrike = cancel && p.chain<2 && p.attackBuffer>0;
+    const cancelArt = cancel && p.artBuffer>0 && !p.artCool;
+    if (nextStrike || cancelArt || evadeCancel || guardCancel || p.attackTime >= w.windup+w.active+w.recovery) {
+      p.attackTime=-1;
+      p.special=false;
+      p.ex=false;
+      p.chain=nextStrike && !evadeCancel && !cancelArt ? p.chain+1 : 0;
+    }
+    const free = p.stun === 0 && p.dashTime === 0 && p.attackTime < 0;
+    if (free && Math.abs(target.x - p.x) > 2) p.facing = target.x > p.x ? 1 : -1;
+    const dash = p.dashBuffer > 0 && p.dashCool === 0;
+    const jump = p.jumpBuffer > 0 && ground;
+    const riposteInput = p.counter>0 && (p.attackBuffer>0 || p.artBuffer>0);
+    if(riposteInput) p.guardBuffer=0;
+    p.guard = free && ground && (input.guard || p.guardBuffer>0) && !jump && !dash && !riposteInput;
+    p.guardTime = p.guard ? p.guardTime+dt : 0;
+    const braceTarget = p.guard ? 1 : 0;
+    p.brace = mix(p.brace || 0,braceTarget,1-Math.exp(-dt*(p.guard ? 36 : 24)));
+    if (free && !p.guard) {
+      if (p.artBuffer>0 && !p.artCool) {
+        p.artBuffer=0; p.attackBuffer=0;
+        p.reverse=p.queueReverse;
+        p.shifted=false; p.riposte=false; p.originX=p.x;
+        art=artFor(p);
+        p.special=true; p.ex=p.energy>=100;
+        if(p.ex) p.energy=0;
+        p.artCool=2.6; p.strikeIndex=0;
+        beginAttack(p,target,i,events);
+        const cue=['flare','tide','bolt','bell'][p.charId];
+        events.push({type:p.ex?'super':cue,player:i});
+      } else if (dash) {
+        p.chain=0;
+        p.dashBuffer = 0;
+        p.dashTime = movementSkill.duration;
+        p.dashCool = movementSkill.cooldown;
+        p.dashDir = direction || p.facing;
+        events.push({ type: 'dash', player: i });
+      } else {
+        if (jump) { p.vy = -545; p.jumpBuffer = 0; }
+        if (input.attack || p.attackBuffer > 0) {
+          p.attackBuffer = 0;
+          beginAttack(p, target, i, events);
+          if(p.airborneStrike && p.vy>0) p.vy=Math.max(300,p.vy);
+          if(p.chain && Math.abs(target.x-p.x)>55)p.vx=p.facing*135;
+        }
+      }
+    }
+    const mobility = p.stun > 0 ? 0 : p.guard ? .19 : p.attackTime >= 0 ? .39 : 1;
+    p.speed = p.dashTime > 0 ? p.dashDir * movementSkill.speed : direction * SPEED * mobility;
+    if (p.special) {
+      if(p.reverse && !p.shifted && p.attackTime>=art.windup*.6) {
+        p.shifted=true;
+        if(p.charId===0 && ground)p.vy=-440;
+        if(p.charId===1)p.vx=-p.facing*800;
+        if(p.charId===2){
+          const behind=target.x+p.facing*64;
+          const canCross=Math.abs(target.x-p.x)<=210 && behind>=27 && behind<=973;
+          p.x=canCross ? behind : clamp(p.x+p.facing*Math.min(155,Math.max(0,Math.abs(target.x-p.x)-48)),27,973);
+          p.facing=target.x>p.x?1:-1;
+        }
+      }
+      const rush = p.attackTime>=art.windup*.55 && p.attackTime<art.windup+art.active;
+      p.speed = rush && Math.abs(target.x-p.x)>48 ? p.facing*art.speed : 0;
+    }
+    if(!p.special && p.airborneStrike && p.attackTime>=0 && p.vy>0) {
+      p.speed=p.facing*175;
+    }
+    p.motion = mix(p.motion || 0,clamp(p.speed*p.facing/SPEED,-1,1),1-Math.exp(-dt*22));
+    p.landing = Math.max(0,(p.landing || 0)-dt);
+    p.walk += dt * p.speed * .053 * p.facing;
+    p.vx *= Math.exp(-dt * 10);
+    p.x = clamp(p.x + (p.speed + p.vx) * dt, 27, 973);
+    p.vy += 1450 * dt;
+    p.y = Math.min(GROUND, p.y + p.vy * dt);
+    if (p.y >= GROUND) {
+      if (!ground && p.vy>125) {
+        p.landing = .17;
+        if(p.airborneStrike && p.attackHit && !p.special) p.attackTime=-1;
+        p.airborneStrike=false;
+      }
+      p.vy = 0;
+    }
+    if (p.attackTime >= 0) p.attackTime += dt;
+  }
+
+  function separate(a, b) {
+    if (Math.abs(b.y - a.y) > 80) return;
+    const dx = b.x - a.x;
+    const space = 34 - Math.abs(dx);
+    if (space <= 0) return;
+    const sign = dx === 0 ? a.facing : Math.sign(dx);
+    a.x = clamp(a.x - sign * space / 2, 27, 973);
+    b.x = clamp(a.x + sign * 34, 27, 973);
+    a.x = b.x - sign * 34;
+  }
+
+  function contact(p, target) {
+    const w = weapons[p.weapon];
+    const move = skills[target.skill] || skills.dash;
+    const toTarget = (target.x - p.x) * p.facing;
+    if (p.special) {
+      const art=artFor(p);
+      if(p.reverse && p.charId===3 && !p.riposte)return null;
+      const elapsed=p.attackTime-art.windup;
+      if(elapsed<0 || elapsed>art.active || p.charId===1 || toTarget < -10 ||
+        toTarget>art.reach || Math.abs(p.y-target.y)>95 || target.dashTime>move.duration-move.evade) return null;
+      const index=p.charId===2 && !p.reverse ? Math.min(2,Math.floor(elapsed/.10)) : 0;
+      if(index<p.strikeIndex)return null;
+      p.strikeIndex=index+1;
+      return {x:target.x,y:target.y-68,art:true,ex:p.ex,reverse:p.reverse};
+    }
+    if (p.attackHit || p.attackTime<w.windup || p.attackTime>w.windup+w.active
+      || toTarget < -12 || toTarget>w.reach || Math.abs(p.y-target.y)>80
+      || target.dashTime>move.duration-move.evade) return null;
+    const frames = strokes[p.weapon][p.combo%2 ? 0 : 1];
+    const pose = activePose(p,frames,(p.attackTime-w.windup)/w.active);
+    const localX = clamp((toTarget-6)/FIGHTER_SCALE,pose.grip[0],w.reach/FIGHTER_SCALE);
+    const y = p.y + (pose.grip[1]+(localX-pose.grip[0])*Math.tan(pose.angle))*FIGHTER_SCALE;
+    if(y < target.y-140 || y > target.y+3) return null;
+    return {x:target.x-p.facing*6, y:clamp(y,target.y-116,target.y-8)};
+  }
+
+  function impact(s, i, blocked, at, events) {
+    const p = s.players[i], target = s.players[1 - i];
+    const w = weapons[p.weapon];
+    if(!at.wave) {p.attackHit=true; p.follow=0;}
+    const art=(at.reverse ? reverseArts : arts)[p.charId];
+    const stance = target.special && target.reverse && target.charId===3 &&
+      !target.riposte && target.attackTime>=.04 && target.attackTime<reverseArts[3].windup;
+    if(stance) {
+      target.riposte=true;
+      target.attackTime=reverseArts[3].windup-.052;
+      target.facing=p.x>target.x?1:-1;
+      target.counter=.45;
+      target.energy=Math.min(100,target.energy+16);
+      s.freeze=.075;
+      s.effects.push({type:'parry',x:at.x,y:at.y,facing:target.facing,age:0,big:true,player:1-i,charId:3,seed:4});
+      events.push({type:'parry',player:1-i});
+      if(!at.wave){p.attackTime=-1;p.special=false;p.ex=false;p.stun=.20;p.chain=0;}
+      return;
+    }
+    const parry=blocked && target.guardTime<=.085 && !target.parryCool;
+    if (parry) {
+      target.counter=.52;
+      target.parryCool=.65;
+      target.energy=Math.min(100,target.energy+24);
+      if(!at.wave){p.chain=0;p.stun=.33;p.attackTime=-1;p.special=false;p.ex=false;p.vx=-p.facing*190;}
+    } else if(at.art && p.charId===3) blocked=false;
+    const type = parry?'parry':blocked?'block':'hit';
+    const finisher=!at.art && p.chain===2;
+    const power=at.art ? Math.round(art.damage*(at.ex?1.65:1)) : w.damage+(finisher?3:0);
+    const chip=at.art ? 3 : p.weapon==='staff' ? 2 : 1;
+    const damage=parry ? 0 : blocked ? chip : power;
+    target.hp=Math.max(0,target.hp-damage);
+    target.flash = blocked ? .07 : .16;
+    const facing=at.facing??p.facing;
+    target.vx=facing*(blocked?60:at.art?(p.charId===2?72:355):p.weapon==='staff'?230:145);
+    if(!blocked) {
+      target.stun = at.art ? .26 : p.weapon==='staff' ? .25 : .17;
+      target.attackTime=-1; target.special=false; target.ex=false; target.chain=0;
+      target.guard=false; target.hits=0; target.streak=0;
+      if(at.art)target.vy=-art.lift;
+      if(finisher) {target.vy=-260;target.vx=facing*365;target.stun=.29;}
+      if(p.airborneStrike && !at.art)p.vy=385;
+      p.follow=at.art ? 0 : .27;
+      p.hits++;p.streak=.74;
+      if(!at.ex)p.energy=Math.min(100,p.energy+Math.min(30,damage*2));
+      target.energy=Math.min(100,target.energy+Math.ceil(damage*1.4));
+    }
+    const hitStop = at.ex ? .089 : at.art ? .052 : .035;
+    s.freeze=Math.max(s.freeze,parry ? .085 : blocked ? .017 : hitStop);
+    s.effects.push({
+      type, x: at.x, y: at.y,
+      facing, big:!!at.art || finisher, age: 0, player: i, charId: p.charId, seed: p.combo % 13,
+    });
+    events.push({ type, player: i });
+  }
+
+  function updateWaves(s,dt,events) {
+    s.players.forEach((p,i)=>{
+      if(p.special && p.charId===1 && !p.strikeIndex && p.attackTime>=artFor(p).windup) {
+        p.strikeIndex=1;
+        s.waves.push({x:p.x+p.facing*25,y:p.reverse ? GROUND-23 : p.y-67,player:i,facing:p.facing,ex:p.ex,reverse:p.reverse});
+      }
+    });
+    s.waves=s.waves.filter(w=>{
+      const speed=w.reverse ? 625 : 505;
+      w.x+=dt*speed*(w.ex?1.32:1)*w.facing;
+      const target=s.players[1-w.player];
+      const skill=skills[target.skill];
+      if(Math.abs(target.x-w.x)<(w.ex?41:26) && w.y>target.y-132 && w.y<target.y+3 &&
+        target.dashTime<=skill.duration-skill.evade) {
+        impact(s,w.player,target.guard && target.facing===-w.facing,{...w,art:true,wave:true},events);
+        return false;
+      }
+      return w.x>=-45 && w.x<=1045;
+    });
+  }
+
+  function tick(s, inputs, dt, events) {
+    if(s.freeze>0) {
+      s.freeze=Math.max(0,s.freeze-dt);
+      s.players.forEach((p,i)=>bufferPresses(p,inputs[i]||{},dt));
+      return;
+    }
+    for (const e of s.effects) e.age += dt;
+    s.effects = s.effects.filter(e => e.age < .31);
+    if (s.phase === 'matchover') return;
+    if (s.phase !== 'fight') {
+      if(s.phase==='roundover') {
+        s.players.forEach((p,i)=>{
+          p.finishTime+=dt;
+          const fall=clamp(p.finishTime/.44,0,1);
+          const defeated=s.winner>=0 && i!==s.winner;
+          const recoil=defeated && p.hp===0 ? Math.sin(fall*Math.PI)*32 : 0;
+          p.y=mix(p.finishY,GROUND,fall*fall)-recoil;
+          if(defeated)p.x=clamp(p.finishX-p.facing*42*(1-(1-fall)**2),34,966);
+        });
+      }
+      if (s.phase==='countdown' && s.phaseTime<=.14) {
+        s.players.forEach((p,i)=>bufferPresses(p,inputs[i] || {},dt));
+      }
+      s.phaseTime = Math.max(0, s.phaseTime - dt);
+      if (s.phaseTime === 0) {
+        if (s.phase === 'roundover') {
+          if(s.scores.includes(2))s.phase='matchover';
+          else newRound(s);
+        }
+        else {
+          s.phase = 'fight';
+          s.players.forEach(p => { p.jumpHeld=false; p.dashHeld=false; p.attackHeld=false; });
+        }
+      }
+      return;
+    }
+    const [a, b] = s.players;
+    moveFighter(a, b, inputs[0] || {}, dt, 0, events);
+    moveFighter(b, a, inputs[1] || {}, dt, 1, events);
+    separate(a, b);
+    updateWaves(s,dt,events);
+    const hitA = contact(a, b), hitB = contact(b, a);
+    const blockedA = b.guard && b.facing === -a.facing;
+    const blockedB = a.guard && a.facing === -b.facing;
+    if (hitA) impact(s, 0, blockedA, hitA, events);
+    if (hitB) impact(s, 1, blockedB, hitB, events);
+    s.timeLeft = Math.max(0, s.timeLeft - dt);
+    if (a.hp === 0 || b.hp === 0 || s.timeLeft === 0) finishRound(s, events);
+  }
+
+  function step(s, inputs = [{}, {}], dt = 1 / 60) {
+    const events = [];
+    if (!Number.isFinite(dt) || dt <= 0) return events;
+    const elapsed = Math.min(.25, dt);
+    const steps = Math.ceil(elapsed * 120);
+    for (let i = 0; i < steps; i++) tick(s, inputs, elapsed / steps, events);
+    return events;
+  }
+
+  function path(ctx, coords, color, width) {
+    ctx.beginPath();
+    ctx.moveTo(...coords[0]);
+    for (let i = 1; i < coords.length; i++) ctx.lineTo(...coords[i]);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  }
+
+  function poly(ctx, coords, fill, border) {
+    ctx.beginPath();
+    ctx.moveTo(...coords[0]);
+    for (let i = 1; i < coords.length; i++) ctx.lineTo(...coords[i]);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (border) {
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+
+  function disk(ctx, x, y, r, color) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+
+  function halo(ctx, x, y, rx, ry, rgb, alpha) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(rx, ry);
+    const g = ctx.createRadialGradient(0, 0, .03, 0, 0, 1);
+    g.addColorStop(0, 'rgba(' + rgb + ',' + alpha + ')');
+    g.addColorStop(.4, 'rgba(' + rgb + ',' + alpha * .55 + ')');
+    g.addColorStop(1, 'rgba(' + rgb + ',0)');
+    disk(ctx, 0, 0, 1, g);
+    ctx.restore();
+  }
+
+  const vectorPaths = new Map();
+  function shape(ctx, data, fill, edge, width = 1.2) {
+    let path = vectorPaths.get(data);
+    if (!path) {
+      path = new Path2D(data);
+      vectorPaths.set(data, path);
+    }
+    if (fill) { ctx.fillStyle = fill; ctx.fill(path); }
+    if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = width; ctx.stroke(path); }
+  }
+
+  function shade(ctx, x, y, x2, y2, start, end) {
+    const gradient = ctx.createLinearGradient(x,y,x2,y2);
+    gradient.addColorStop(0,start);
+    gradient.addColorStop(1,end);
+    return gradient;
+  }
+
+  // Shared cel artwork keeps the large portraits and moving silhouettes identifiable.
+  // The mask is centered at the origin and always looks toward positive x.
+  function drawMask(ctx, id) {
+    const c = characters[id], ink = '#151424';
+    const metal = shade(ctx,-29,-33,25,37,'#454653','#151525');
+    const trim = shade(ctx,-30,-35,31,29,c.edge,c.plate);
+    if (id === 3) {
+      // Long angular cowl and cloth folds frame the deep-set eyes.
+      shape(ctx,'M-40 29 Q-39 10 -38 -3 Q-38 -33 -9 -43 L7 -47 Q24 -44 36 -19 L42 -8 L32 -5 L30 18 L16 33 L-2 41 L-21 34 L-37 41 Z',shade(ctx,-24,-43,26,32,'#a14f57','#311f35'),ink,2.4);
+      shape(ctx,'M-38 13 Q-31 -23 -4 -39 L7 -44 Q-2 -35 -9 -22 L-20 4 L-25 25 L-37 37 Z','#783844');
+      shape(ctx,'M-9 -27 Q10 -41 23 -24 L37 -11 L30 -2 L27 17 L13 30 L-5 32 L-21 18 L-18 -2 Z','#201e2b',c.dark);
+      shape(ctx,'M-17 -1 Q-7 -14 3 -16 L21 -20 L35 -11 L29 -5 L13 -4 L4 1 L-7 -2 Z','#522b39');
+      shape(ctx,'M-10 -9 L6 -7 L11 -4 L-4 -5 Z M14 -5 L28 -11 L33 -10 L26 -5 L18 -2 Z',c.light);
+      shape(ctx,'M-17 5 L-8 -1 L10 6 L17 4 L32 -5 L29 14 L13 30 L-6 30 L-19 18 Z',metal,ink,1.5);
+      shape(ctx,'M-14 7 L8 11 L26 3 M-11 15 L7 19 L20 11',null,c.plate,1.5);
+      shape(ctx,'M-38 11 Q-26 -19 -1 -37 M6 -43 Q24 -38 34 -16',null,c.edge,1.6);
+      shape(ctx,'M-35 28 L-27 15 M-34 33 L-27 24 M-1 -27 L4 -31',null,c.light,1.2);
+      return;
+    }
+    const skull='M-33 2 Q-38 -21 -17 -31 Q-2 -41 18 -33 Q34 -27 37 -11 L35 3 L39 10 L34 14 L30 26 L14 34 L-3 33 L-23 22 Z';
+    shape(ctx,skull,metal,ink,2.2);
+    shape(ctx,'M-29 -7 Q-28 -24 -10 -30 Q7 -37 24 -26 Q5 -30 -7 -20 L-18 -3 Z','#545461');
+    shape(ctx,'M-30 -5 L-21 -12 L-15 9 L-3 25 L11 31 L-5 31 L-24 21 Z','#1e1e2b');
+    if (id === 0) {
+      // Torn headband, asymmetric brow and a painted slash under the lead eye.
+      shape(ctx,'M-30 -13 L-39 -17 L-37 -23 L-45 -31 L-29 -26 L-35 -36 L-21 -32 L-19 -41 L-7 -35 L5 -40 L14 -35 L23 -36 L28 -29 Q6 -31 -5 -26 Z','#2d3034',ink,2);
+      shape(ctx,'M-35 -12 Q-20 -21 -7 -17 L14 -10 L36 -15 L37 -7 L16 -1 L-8 -8 L-31 -3 Z',shade(ctx,-35,-15,34,-2,c.dark,c.light),ink,1.6);
+      shape(ctx,'M-31 -12 Q-20 -17 -8 -15 L12 -9 L27 -11',null,c.bright,1.45);
+      shape(ctx,'M-21 1 L-13 -5 L8 1 L13 7 L3 6 Z M17 3 L32 -2 L34 0 L25 5 L19 7 Z','#0e0f17');
+      shape(ctx,'M-12 -1 L5 3 L8 5 L-6 3 Z M20 4 L30 0 L26 4 Z',c.bright);
+      shape(ctx,'M-15 10 L-8 11 L6 24 L0 22 Z M-11 15 L-3 21 L-1 25 Z',c.light);
+      shape(ctx,'M18 12 L23 13 L28 9 M10 26 L18 26',null,'#646670',1.3);
+    } else if (id === 1) {
+      // Aero-helmet, single glass visor, point-back cooling vanes.
+      shape(ctx,'M-35 3 L-48 -14 L-36 -13 L-46 -28 L-27 -21 Q-16 -42 9 -42 Q30 -39 40 -18 L38 -11 L24 -16 L2 -17 L-17 -11 L-25 5 Z',trim,ink,2);
+      shape(ctx,'M-40 -26 L-21 -17 L-13 -23 L4 -29 L24 -28 Q0 -39 -18 -24 L-26 -19 Z','#6890a2');
+      shape(ctx,'M-28 -6 L-16 -13 L8 -15 L27 -13 L40 -17 L40 -7 L31 4 L11 10 L0 7 L-16 6 Z',shade(ctx,-17,-9,31,7,'#2997b8','#183351'),ink,2);
+      shape(ctx,'M-21 -7 L-13 -11 L6 -13 L20 -11 L39 -15 L37 -11 L20 -7 L7 -9 L-12 -7 Z',c.light);
+      shape(ctx,'M-9 -5 L-3 -6 L-9 2 L-14 2 Z M-1 -7 L2 -7 L-4 0 L-6 0 Z',c.bright);
+      shape(ctx,'M-25 5 L-17 13 L1 12 L12 16 L33 5 L28 23 L13 32 L-3 27 L-19 22 Z',trim,ink,1.6);
+      shape(ctx,'M-17 16 L1 17 L12 21 L25 15 M-13 21 L-1 22',null,'#476376',1.5);
+      shape(ctx,'M-31 -2 L-21 -8 L-16 -1 L-20 9 L-28 7 Z','#253743',c.dark);
+      shape(ctx,'M-26 0 L-21 -3 L-21 3 L-25 4 Z',c.light);
+    } else {
+      // Asymmetric horned oni helm. Its broken brow forms a continuous electric zigzag.
+      shape(ctx,'M-28 -5 L-42 -19 L-43 -38 L-32 -28 L-35 -48 L-19 -32 Q-10 -41 7 -40 L17 -36 L31 -49 L29 -34 L42 -43 L37 -19 L32 -8 L17 -14 L4 -6 L-14 -12 Z',shade(ctx,-37,-42,26,-6,'#9983bc','#3b334f'),ink,2.2);
+      shape(ctx,'M-39 -32 L-28 -22 L-32 -40 L-22 -29 L-20 -21 L-26 -14 Z M30 -36 L37 -39 L33 -24 L27 -20 Z',c.light);
+      shape(ctx,'M-21 -15 L4 -10 L14 -17 L32 -18 L38 -9 L31 -4 L18 -1 L11 5 L6 0 L-12 -3 Z','#211c31',ink,1.3);
+      shape(ctx,'M-16 -9 L3 -5 L8 -7 L12 -1 L18 -7 L32 -10 L28 -5 L18 -2 L11 6 L5 -1 L-9 -4 Z',c.light);
+      shape(ctx,'M-26 -1 L-12 2 L-3 14 L5 10 L13 18 L19 12 L34 1 L28 20 L15 34 L2 35 L-12 27 L-25 16 Z',shade(ctx,-26,-3,24,33,'#70647e','#302a44'),ink,1.7);
+      shape(ctx,'M-18 6 L-6 10 L1 21 L-9 15 Z M8 16 L12 21 L17 17 L13 28 Z M21 13 L29 6 L25 16 Z',c.plate);
+      shape(ctx,'M-22 -25 L-12 -32 L2 -33 M4 31 L13 33 L23 23',null,c.edge,1.3);
+    }
+  }
+
+  function drawPortrait(ctx, charId, width, height, mirrored = false) {
+    if (!(width > 0 && height > 0)) return;
+    const id = Number.isInteger(charId) && characters[charId] ? charId : 0;
+    const c = characters[id], ink='#171624';
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0,0,width,height); ctx.clip();
+    ctx.translate(width*.5,height);
+    const scale = Math.min(width / 142, height / 181);
+    ctx.scale(mirrored ? -scale : scale,scale);
+    ctx.lineJoin='round'; ctx.lineCap='round';
+    // Weapon grips and scarf ends frame the silhouette behind the nearer shoulder.
+    if (id===0 || id===3) {
+      ctx.save(); ctx.translate(-38,-79); ctx.rotate(-1.99);
+      blade(ctx,[0,0],0,48,c); ctx.restore();
+    } else if(id===1) {
+      shape(ctx,'M-16 -94 C-46 -103 -57 -66 -98 -83 L-76 -69 L-94 -61 Q-57 -47 -31 -73 L-13 -82 Z',c.plate,ink,2);
+      shape(ctx,'M-92 -80 Q-65 -69 -49 -82 L-26 -93 Q-46 -75 -56 -70 L-73 -65 Z',c.light);
+    } else {
+      shape(ctx,'M-40 -62 L-72 -118 L-50 -106 L-57 -130 L-27 -101 L-24 -77 Z',c.plate,ink,2);
+      shape(ctx,'M-57 -124 L-35 -99 L-33 -91 L-46 -102 Z',c.light);
+    }
+    const body=shade(ctx,-69,-104,56,-6,'#484653','#191a28');
+    shape(ctx,'M-2 -105 L24 -102 L28 -82 Q38 -71 57 -66 L76 -49 L88 -12 L88 8 L-87 8 L-82 -25 Q-76 -65 -49 -76 L-17 -85 Z',body,ink,2.6);
+    shape(ctx,'M-50 -71 L-31 -77 L-13 -55 L-2 -36 L4 4 L-29 4 L-44 -24 Z','#272734');
+    shape(ctx,'M25 -78 L42 -70 L62 -52 L73 -13 L49 -23 L30 -49 Z','#4f4e5a');
+    shape(ctx,'M-59 -61 L-39 -72 L-25 -58 L-32 -45 L-49 -39 L-68 -46 Z','#3e3e4a',ink,1.4);
+    shape(ctx,'M-68 -40 L-51 -34 L-30 -44 L-33 -31 L-58 -20 L-75 -24 Z','#262735',ink,1.2);
+    shape(ctx,'M-78 -7 L-57 -6 L-35 -17 M45 -36 L63 -26 M49 -30 L66 -19',null,'#62606b',1.2);
+    if(id===0){
+      shape(ctx,'M-21 -96 L3 -101 L28 -91 L32 -80 L18 -68 L3 -61 L-25 -71 L-36 -81 Z',c.light,ink,2.2);
+      shape(ctx,'M-29 -84 L-9 -80 L22 -85 L9 -76 L-5 -71 L17 -70 L5 -64 L-22 -73 Z',c.dark);
+      shape(ctx,'M-25 -78 Q-47 -79 -59 -59 L-82 -25 L-62 -38 L-69 -21 L-43 -45 L-18 -67 Z',c.light,ink,2);
+      shape(ctx,'M-68 -39 L-49 -60 L-29 -72 L-43 -58 L-55 -46 Z',c.dark);
+      shape(ctx,'M30 -66 L40 -60 L-12 2 L-24 4 Z','#595a60',ink,2);
+      shape(ctx,'M-3 -21 L6 -30 L12 -25 L3 -16 Z',c.edge,ink);
+    } else if(id===1){
+      shape(ctx,'M-33 -90 L-25 -105 L-9 -96 L17 -95 L28 -105 L41 -92 L35 -73 L18 -66 L-5 -68 L-26 -77 Z',trimArmor(),ink,2.2);
+      shape(ctx,'M-27 -93 L-8 -77 L13 -74 L32 -83 L27 -73 L16 -69 L-7 -73 Z',c.dark);
+      shape(ctx,'M-62 -67 L-44 -78 L-33 -70 L-29 -55 L-49 -49 L-69 -56 Z',trimArmor(),ink,2);
+      shape(ctx,'M-61 -66 L-44 -73 L-37 -69 M-60 -58 L-50 -54 L-36 -60 M40 -61 L54 -53 L62 -38',null,c.light,2);
+      shape(ctx,'M-12 -55 L1 -53 L16 -40 L32 -47 L40 -42 L16 -29 Z',c.plate,ink);
+    } else if(id===2){
+      shape(ctx,'M-32 -91 L-27 -103 L-12 -93 L6 -91 L27 -98 L40 -87 L31 -70 L16 -62 L-6 -67 Z',trimArmor(),ink,2.2);
+      shape(ctx,'M-71 -62 L-68 -82 L-57 -74 L-60 -94 L-41 -83 L-33 -88 L-20 -67 L-36 -48 L-55 -44 Z',trimArmor(),ink,2.4);
+      shape(ctx,'M-61 -82 L-46 -73 L-39 -74 L-27 -66 L-38 -62 L-46 -68 L-55 -68 Z',c.light);
+      shape(ctx,'M-19 -59 L-7 -58 L8 -44 L19 -46 L34 -58 L30 -46 L17 -33 L6 -37 L-5 -36 Z',c.plate,ink,1.6);
+      shape(ctx,'M-13 -55 L3 -47 L9 -40 L18 -42 L32 -52',null,c.light,1.7);
+    } else {
+      shape(ctx,'M-28 -104 L-8 -102 L16 -101 L31 -111 L44 -95 L40 -79 L56 -65 L34 -52 L23 -25 L4 -48 L-27 -61 L-48 -77 Z',shade(ctx,-35,-99,29,-41,'#a25a61','#572d40'),ink,2.4);
+      shape(ctx,'M-32 -94 L-8 -77 L15 -75 L37 -88 L23 -69 L0 -62 L18 -51 L23 -31 L6 -48 L-20 -66 L-43 -78 Z','#663342');
+      shape(ctx,'M-33 -91 Q-6 -68 18 -75 M27 -64 L39 -72 M14 -54 L22 -42',null,c.edge,1.45);
+      shape(ctx,'M-62 -68 L-42 -72 L-31 -65 L-43 -50 L-61 -46 L-70 -53 Z',c.low,ink,2);
+      shape(ctx,'M-56 -62 L-42 -65 L-49 -56 L-63 -51 Z',c.light);
+    }
+    ctx.save(); ctx.translate(3,-126); ctx.rotate(id===2 ? -.055 : id===3 ? .03 : -.07);
+    drawMask(ctx,id); ctx.restore();
+    if(id===0){
+      shape(ctx,'M-24 -133 Q-38 -136 -50 -126 L-70 -123 L-53 -117 L-66 -110 L-48 -112 L-33 -124 Z',c.light,ink,1.6);
+      shape(ctx,'M-63 -121 L-48 -121 L-36 -128',null,c.bright,1.1);
+    }
+    ctx.restore();
+    function trimArmor(){return shade(ctx,-45,-94,20,-50,c.edge,c.plate);}
+  }
+
+  const battleMasks = [];
+  function battleMask(ctx,id) {
+    if (!battleMasks[id]) {
+      const surface = typeof OffscreenCanvas==='function' ? new OffscreenCanvas(168,168)
+        : ctx.canvas?.ownerDocument?.createElement('canvas');
+      if (!surface) { drawMask(ctx,id); return; }
+      surface.width=168; surface.height=168;
+      const g=surface.getContext('2d');
+      if (!g) { drawMask(ctx,id); return; }
+      g.translate(84,84); g.scale(1.5,1.5); g.lineJoin='round'; g.lineCap='round';
+      const c=characters[id];
+      if(id===3) shape(g,'M-45 26 Q-57 -23 -27 -44 Q3 -64 45 -17 L36 31 L-29 36 Z',c.dark,c.light,5);
+      disk(g,0,0,39,c.light);
+      disk(g,0,1,37,'#0b0a10');
+      shape(g,'M-31 -15 Q-20 -39 14 -32 Q-12 -30 -31 -15 Z',c.plate);
+      if(id===1)shape(g,'M-39 -13 Q-5 -28 37 -15 L39 -7 Q-16 -16 -39 -3 Z',c.light);
+      if(id===2){
+        shape(g,'M-28 3 L-59 -33 L-39 -24 L-54 -46 L-15 -18 Z',c.dark,c.light,2);
+        disk(g,-33,4,14,c.light);disk(g,-33,4,10,'#181027');
+      }
+      g.shadowBlur=10;g.shadowColor=c.light;
+      shape(g,'M-12 -5 L19 12 L7 11 Z M24 11 L37 0 L33 9 Z',c.light);
+      shape(g,'M1 3 L17 11 L9 10 Z M27 10 L35 4 L32 9 Z','#fff');
+      g.shadowBlur=0;
+      battleMasks[id]=surface;
+    }
+    ctx.drawImage(battleMasks[id],-56,-56,112,112);
+  }
+
+  // Place elbows and knees with fixed bone lengths, including a straightened limb at full reach.
+  function joint(root,end,upper,lower,bend) {
+    const dx=end[0]-root[0],dy=end[1]-root[1];
+    const distance=Math.max(.01,Math.hypot(dx,dy));
+    const axis=clamp((distance*distance+upper*upper-lower*lower)/(2*distance),0,upper);
+    const side=Math.sqrt(Math.max(0,upper*upper-axis*axis))*bend;
+    return [root[0]+(dx*axis-dy*side)/distance,root[1]+(dy*axis+dx*side)/distance];
+  }
+
+  function jointLimb(ctx, coords, width, c, rear = false) {
+        width *= 1.18;
+    const rim = rear ? '#71667b' : c.plate;
+    path(ctx, coords, rim, width + 2.4);
+    path(ctx, coords, rear ? '#1b1928' : '#171625', width);
+    const a = coords[0], b = coords[1];
+    const edgeA = point(a, b, .72), edgeB = point(a, b, .93);
+    path(ctx, [[edgeA[0] + 1.7, edgeA[1]], [edgeB[0] + 1.7, edgeB[1]]], rim, 2.1);
+  }
+
+  function band(ctx, a, b, start, end, width, c) {
+    path(ctx, [point(a, b, start), point(a, b, end)], c, width);
+  }
+
+  function blade(ctx, hand, theta, length, c, staff = false) {
+    ctx.save();
+    ctx.translate(...hand);
+    ctx.rotate(theta);
+    ctx.lineCap = 'round';
+    if (staff) {
+      path(ctx, [[-42, 0], [length, 0]], '#252533', 7);
+      path(ctx, [[-44, -1], [length + 2, -1]], c.dark, 3.5);
+      path(ctx, [[-45,-1],[-31,-1]], 'rgba('+c.tint+',.22)', 9);
+      path(ctx, [[length-17,-1],[length+2,-1]], 'rgba('+c.tint+',.22)', 10);
+      path(ctx, [[-45, -1], [-31, -1]], c.light, 4.5);
+      path(ctx, [[length - 17, -1], [length + 2, -1]], c.light, 4.5);
+      path(ctx, [[length-14,-2],[length+1,-2]], c.bright, 1.6);
+      for (const x of [-12, -6, 0, 6, 12]) path(ctx, [[x, -3], [x + 2, 2]], '#777585', 1.5);
+    } else {
+      const tip = length;
+      path(ctx, [[11,.2],[tip-12,-1.8],[tip,-6]], 'rgba('+c.tint+',.17)', 10);
+      poly(ctx, [[10, -2], [tip - 13, -4.1], [tip + 3, -7.2], [tip - 11, 1.8], [9, 3]], c.light);
+      path(ctx, [[12, -1.6], [tip - 13, -3.6], [tip, -6.1]], c.bright, 1.75);
+      path(ctx, [[11, -2.7], [tip - 19, -4.7]], 'rgba(255,255,255,.6)', 1);
+      path(ctx, [[-11, 0], [8, 0]], '#272437', 5.5);
+      path(ctx, [[7, -5.5], [10, 5]], c.light, 2.7);
+      for (const x of [-9, -5, -1, 3]) path(ctx, [[x, -1.6], [x + 2, 1.6]], c.dark, 1.2);
+      disk(ctx, -12, 0, 2.45, c.light);
+    }
+    ctx.restore();
+  }
+
+  function drawScarf(ctx, neck, bob, clock, c, movement) {
+    const [x, y] = neck, gust = Math.sin(clock * 3.2) * 3;
+    poly(ctx, [[x-1,y+1],[x-11,y+5],[x-27,y+5+gust],[x-42-movement,y+14+gust],
+      [x-23,y+11+gust],[x-10,y+11],[x+1,y+6]], c.dark);
+    poly(ctx, [[x,y+1],[x-14,y+3],[x-31,y-1-gust],[x-54-movement,y+3+gust],
+      [x-32,y-7-gust],[x-15,y-3],[x,y-4]], c.light);
+    path(ctx, [[x-8,y-1],[x-19,y-1],[x-31,y-4-gust]], c.bright, 1);
+  }
+
+  function weaponPoint(pose,length,offset) {
+    const cs=Math.cos(pose.angle), sn=Math.sin(pose.angle);
+    return [pose.grip[0]+length*cs-offset*sn,pose.grip[1]+length*sn+offset*cs];
+  }
+
+  function strokeTrail(ctx,p,t,rest,c) {
+    const w=weapons[p.weapon];
+    const start=w.windup*.6, end=w.windup+w.active+.07;
+    if (t<start || t>end) return;
+    const fade=clamp((end-t)/.07,0,1);
+    const len=bladeLengths[p.weapon], staff=p.weapon==='staff';
+    const span = staff ? .073 : p.weapon==='twin' ? .047 : .083;
+    const past=Math.max(start,t-span);
+    const outer=[], inner=[];
+    for(let i=0;i<6;i++){
+      const sample=attackPose(p,mix(past,t,i/5),rest);
+      outer.push(weaponPoint(sample,len+2,staff?-1:-6));
+      inner.push(weaponPoint(sample,staff?len-14:len*.45,staff?3:0));
+    }
+    ctx.save(); ctx.globalAlpha=fade;
+    poly(ctx,outer.concat(inner.reverse()),'rgba('+c.tint+',.23)');
+    path(ctx,outer,'rgba('+c.tint+',.78)',staff?2.5:2);
+    if(staff){
+      const tip=outer[5];
+      path(ctx,[[outer[1][0]-6,outer[1][1]+4],[tip[0]-3,tip[1]+4]],'rgba('+c.tint+',.46)',1.4);
+    }
+    ctx.restore();
+  }
+
+  function impactPoseTime(p,fx) {
+    if (!fx || fx.age>=.12) return p.attackTime;
+    // Hold the drawn point of contact briefly, then catch up. The match clock, inputs,
+    // hit windows and movement all keep running during this visual emphasis.
+    const hold = fx.type==='block' ? .018 : p.weapon==='staff' ? .042 : p.weapon==='twin' ? .022 : .032;
+    const lag = fx.age<hold ? fx.age : hold*(1-ease((fx.age-hold)/(.12-hold)));
+    return Math.max(0,p.attackTime-lag);
+  }
+
+  function artPose(p,rest) {
+    const art=artFor(p), t=p.attackTime;
+    const load=key(-9,-105,-2.45,-15,12,-7);
+    if(p.reverse) {
+      const windups=[
+        key(20,-32,.65,-6,20,-6),
+        key(-10,-60,-1.45,-16,7,-4),
+        key(-14,-63,-2.92,12,17,11),
+        key(21,-54,-1.42,-8,11,6)
+      ];
+      const start=windups[p.charId];
+      const arc=clamp((t-art.windup)/art.active,0,1);
+      const end=[
+        key(42-24*arc,-65-53*arc,-.25-1.4*arc,12-14*arc,2-6*arc,13),
+        key(43,-34,.24,9,16,11),
+        key(54,-82+38*arc,-.58+arc,22,14,18),
+        key(50,-77,-.02,17,10,16)
+      ][p.charId];
+      const hold=p.charId===3 ? .28 : art.windup*.58;
+      if(t<hold)return blendKey(rest,start,ease(clamp(t/Math.min(.085,hold),0,1)));
+      if(p.charId===3 && !p.riposte) return blendKey(start,rest,ease(clamp((t-art.windup)/.22,0,1)));
+      if(t<art.windup)return blendKey(start,end,ease((t-hold)/(art.windup-hold)));
+      return blendKey(end,rest,ease(clamp((t-art.windup-art.active)/art.recovery,0,1)));
+    }
+    const arc=clamp((t-art.windup)/art.active,0,1);
+    const turns=[.48-1.66*arc,-.08,Math.sin(arc*Math.PI*6)*.68,-1.15+1.56*arc];
+    const strike=key(46,-66+turns[p.charId]*28,turns[p.charId],21,8,14);
+    if(t<art.windup*.65)return blendKey(rest,load,t/(art.windup*.65));
+    if(t<art.windup)return blendKey(load,strike,(t/art.windup-.65)/.35);
+    return blendKey(strike,rest,ease(clamp((t-art.windup-art.active)/art.recovery,0,1)));
+  }
+
+  function drawArt(ctx,p,c) {
+    const art=artFor(p), t=p.attackTime-art.windup;
+    if(p.reverse && p.charId===3){
+      ctx.save();
+      ctx.translate(2,-63);
+      ctx.globalAlpha=clamp(1-Math.max(0,t)*5,0,1);
+      ctx.shadowColor=c.light;ctx.shadowBlur=13;
+      if(!p.riposte) {
+        for(const r of [51,58]){
+          ctx.beginPath();ctx.arc(0,0,r,-1.34,1.34);
+          ctx.strokeStyle=r===51?c.bright:c.light;ctx.lineWidth=r===51?3:1.5;ctx.stroke();
+        }
+        for(let j=-2;j<=2;j++){
+          const x=58*Math.cos(j*.48),y=58*Math.sin(j*.48);
+          poly(ctx,[[x-4,y],[x,y-7],[x+4,y],[x,y+7]],c.bright);
+        }
+      } else {
+        for(let j=-2;j<=2;j++){
+          const y=j*21;
+          poly(ctx,[[8,y*.28],[68,y-8],[165-Math.abs(y),y*1.25],[68,y+7]],j%2?c.light:c.bright);
+        }
+      }
+      ctx.restore();return;
+    }
+    ctx.save();
+    if(t<0) {
+      halo(ctx,0,-65,82,101,c.tint,.72);
+      for(let n=0;n<10;n++){
+        const a=n*.628+t*3, r=29-155*t;
+        path(ctx,[[Math.cos(a)*r,Math.sin(a)*r-65],[Math.cos(a)*(r+18),Math.sin(a)*(r+18)-65]],c.bright,1.6);
+      }
+    } else if(t<art.active+.14) {
+      ctx.globalAlpha=clamp(1-(t-art.active)/.14,0,1);
+      ctx.shadowColor=c.light;ctx.shadowBlur=p.ex?24:11;
+      if(p.reverse && p.charId===0) {
+        for(let j=0;j<4;j++) {
+          ctx.save();ctx.translate(9*j,6*j);
+          shape(ctx,'M-24 15 Q124 -62 11 -164 Q57 -75 -24 15 Z',j%2?c.bright:c.light);
+          ctx.restore();
+        }
+      } else if(p.charId===2) {
+        for(let j=0;j<3;j++){
+          const z=Math.sin(t*55+j)*26;
+          path(ctx,[[-40,-32-j*23],[36,-58+z],[59,-51-z],[111,-93+z]],c.light,5);
+          path(ctx,[[-40,-32-j*23],[36,-58+z],[59,-51-z],[111,-93+z]],'#fff',1.6);
+        }
+      } else if(p.charId!==1) {
+        const r=art.reach*.92;
+        ctx.scale(1,p.charId===3?1:-1);
+        ctx.translate(0,p.charId===3?-62:62);
+        for(let j=0;j<3;j++){
+          ctx.beginPath();
+          ctx.moveTo(-60,-85+j*9);
+          ctx.bezierCurveTo(r,-148,r+51,8,r*.46,56);
+          ctx.quadraticCurveTo(r+59,-31-j*9,-60,-85+j*9);
+          ctx.fillStyle=[c.light,c.bright,'#fff'][j];ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  function skeleton(p, i, time, attract, phase, winner, impactFx) {
+    const id = Number.isInteger(p.charId) && characters[p.charId] ? p.charId : i;
+    const c = characters[id];
+    const fighting = phase === 'fight' && !attract;
+    const ended = !attract && (phase==='matchover' || phase==='roundover');
+    const losing = ended && (p.hp===0 || (winner>=0 && winner!==i));
+    const won = ended && winner===i;
+    const airborne = !ended && p.y < GROUND-1;
+    const motion = fighting ? (p.motion ?? clamp(p.speed*p.facing/SPEED,-1,1)) : 0;
+    const moved = Math.abs(motion)>.14;
+    const breath = Math.sin(time * 2.55 + i * 2.6);
+    const weight = attract ? 1.20 : FIGHTER_SCALE;
+    const guard = fighting && p.guard, brace = fighting ? (p.brace ?? Number(guard)) : 0;
+    const dashing = fighting && p.dashTime > 0;
+    const x = p.x, footY = p.y;
+    const settle=ended ? ease(clamp(((p.finishTime||0)-.24)/.33,0,1)) : 0;
+    const height = GROUND - footY;
+    const stride = !airborne && !dashing ? Math.abs(motion) : 0;
+    const strideX = Math.sin(p.walk)*stride, lift = Math.cos(p.walk)*motion;
+    const land = fighting ? clamp((p.landing || 0)/.17,0,1) : 0;
+    const sink = Math.sin(Math.PI*land)*8;
+    const bob = ended ? 0 : breath*1.20 + Math.abs(Math.sin(p.walk*2))*stride*2.2;
+    const recoil = fighting && p.stun>0 ? clamp(p.stun/.14,0,1) : 0;
+    const guardHit = guard ? clamp(p.flash/.07,0,1) : 0;
+    const dashLean = dashing ? p.dashDir*p.facing : 0;
+    const rising = airborne ? clamp(-p.vy/500,-1,1) : 0;
+    const twin = p.weapon==='twin', staff = p.weapon==='staff';
+    const active = !attract && !losing && p.attackTime>=0;
+    const rearStrike = active && !p.special && twin && p.combo%2===0;
+    const stance=[4,-5,7,-2][id];
+    const idleLean = stance+5*motion + 15*dashLean - 18*recoil - brace*(3+3*guardHit);
+    const idleDrop = [2,0,7,4][id]+sink + 8*brace + 10*Math.abs(dashLean) + recoil*2 + bob;
+    const raised = (id===1 || id===3) && !staff;
+    const leadRest = key((raised?26:33)+idleLean, (raised?-74:-58)+idleDrop,
+      staff ? -.56 : raised ? -1.04 : -.53, idleLean,idleDrop);
+    const rearRest = key((twin?3:-14)+idleLean, (twin?-69:-57)+idleDrop, -2.04,idleLean,idleDrop);
+    const rest = rearStrike ? rearRest : leadRest;
+    const poseTime = active && !p.special ? impactPoseTime(p,impactFx) : 0;
+    const pose = active && p.special ? artPose(p,rest) : active ? attackPose(p,poseTime,rest) : rest;
+    if(active && !p.special) {
+      const w=weapons[p.weapon];
+      const drive=Math.sin(Math.PI*clamp(p.attackTime/(w.windup+w.active+.13),0,1));
+      if(p.airborneStrike) {
+        pose.lean+=drive*13;
+        pose.drop+=drive*5;
+      } else if(p.chain===2) {
+        pose.lean+=drive*7;
+        pose.drop-=drive*8;
+        pose.plant+=drive*8;
+      }
+    }
+    const lean = losing ? mix(-22,-10,settle) : pose.lean;
+    const drop = losing ? mix(0,28,settle) : pose.drop;
+    const load = pose.plant;
+    const hip = [-1+lean*.30+strideX*2,-47+drop];
+    const shoulder = [6+lean,-85+drop+Math.abs(lean)*.13];
+    const neck = [shoulder[0]+.5,shoulder[1]-3];
+    const head = [neck[0]+2-recoil*4+(losing?5:0),neck[1]-16+(losing?5:0)];
+    let backFoot = [-40-strideX*25-load*.38,-2-Math.max(0,-lift)*14];
+    let frontFoot = [34+strideX*23+load,-2-Math.max(0,lift)*15];
+    if(airborne) {
+      if(active && p.special && p.reverse && id===0) {
+        backFoot=[-18,-4];frontFoot=[12,-41];
+      } else if(active && p.airborneStrike) {
+        backFoot=[-43,-26];frontFoot=[43,-10];
+      } else {
+        backFoot=[-38-rising*5,-14-rising*9];
+        frontFoot=[29+rising*3,-21-rising*16];
+      }
+    } else if(dashing) {
+      backFoot=[-46,-4]; frontFoot=[38,-5];
+    } else if(losing) {
+      backFoot=point([-26,-19],[-41,-2],settle);
+      frontFoot=point([39,-13],[29,-2],settle);
+    }
+    const backKnee = point(joint(hip,backFoot,33,33,-1),[-19,-4],losing ? settle : 0);
+    const frontKnee = joint(hip,frontFoot,32,32,-1);
+    let frontPalm=rearStrike ? point(leadRest.grip,[13+lean,-69+drop],Math.min(1,Math.abs(load)*.08)) : pose.grip;
+    let theta=rearStrike ? leadRest.angle-.8*Math.min(1,Math.abs(load)*.08) : pose.angle;
+    let backPalm=rearStrike ? pose.grip : [rearRest.grip[0] - load*.42, rearRest.grip[1]+load*.2];
+    let backTheta=rearStrike ? pose.angle : rearRest.angle+breath*.05;
+    if (!active) {
+      frontPalm=point(frontPalm,[25-guardHit*5,-64+sink+bob],brace);
+      theta=mix(theta,-1.34,brace);
+      backPalm=point(backPalm,[16,-72+sink+bob],brace);
+      backTheta=mix(backTheta,-.75,brace);
+      if(losing) {
+        frontPalm=point([15,-73],[18,-22],settle);theta=mix(-.72,.27,settle);
+        backPalm=point([-49,-80],[-28,-23],settle);backTheta=-2.87;
+      } else if(won) {
+        const victory=ease(clamp(((p.finishTime||0)-.38)/.42,0,1));
+        frontPalm=point(frontPalm,[[32,-112],[44,-81],[34,-96],[5,-119]][id],victory);
+        theta=mix(theta,[-1.12,-.18,-.82,-1.47][id],victory);
+      }
+    }
+    if(staff) backPalm=[frontPalm[0]-Math.cos(theta)*27,frontPalm[1]-Math.sin(theta)*27];
+    const foreElbow=joint(shoulder,frontPalm,23,24,1);
+    const backElbow=joint(shoulder,backPalm,22,23,1);
+    return {id,c,fighting,ended,losing,won,airborne,moved,bob,weight,guard,brace,dashing,x,footY,height,land,sink,guardHit,twin,staff,active,rest,poseTime,lean,hip,shoulder,neck,head,backFoot,frontFoot,backKnee,frontKnee,frontPalm,theta,backPalm,backTheta,foreElbow,backElbow,recoil};
+  }
+
+  function renderFighter(ctx,p,i,time,attract,phase,winner,impactFx) {
+    const {id,c,fighting,ended,losing,won,airborne,moved,bob,weight,guard,brace,dashing,x,footY,height,land,sink,guardHit,twin,staff,active,rest,poseTime,lean,hip,shoulder,neck,head,backFoot,frontFoot,backKnee,frontKnee,frontPalm,theta,backPalm,backTheta,foreElbow,backElbow,recoil}=skeleton(p,i,time,attract,phase,winner,impactFx);
+    halo(ctx, x, GROUND + 2.5, 80 - Math.min(height * .22, 30), 11, c.tint, .23);
+    ctx.save();
+    ctx.translate(x, GROUND + 2);
+    ctx.scale(1, .13);
+    disk(ctx, 0, 0, 43, 'rgba(10,7,23,.64)');
+    ctx.restore();
+    if (dashing) {
+      for (let n = 0; n < 5; n++) {
+        const y = footY - 26 - n * 18;
+        path(ctx, [[x-p.dashDir*(16+n*3),y],[x-p.dashDir*(50+(n%2)*15),y+1]], 'rgba('+c.tint+',.42)', 1.4);
+      }
+    }
+    ctx.save();
+    ctx.translate(x, footY);
+    ctx.scale(weight * p.facing, weight);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if(land>0 && !airborne) {
+      for (const direction of [-1,1]) {
+        const drift = 29 + (1-land)*28;
+        path(ctx,[[direction*drift,-2],[direction*(drift+land*13),-3-land*2]],
+          'rgba('+c.tint+','+(land*.55)+')',1.9);
+      }
+    }
+    if(active && !ended) {
+      if(p.special) drawArt(ctx,p,c);
+      else strokeTrail(ctx,p,poseTime,rest,c);
+    }
+    // Far limbs, cloth, and near limbs overlap in the order of a side-on fighting stance.
+    jointLimb(ctx, [hip, backKnee, backFoot], 8.2, c, true);
+    path(ctx, [backFoot, [backFoot[0]-7, backFoot[1]+1]], '#282637', 6.6);
+    jointLimb(ctx, [shoulder, backElbow, backPalm], 6.8, c, true);
+    band(ctx, backElbow, backPalm, .65, .79, 7.1, c.dark);
+    if (twin) blade(ctx,backPalm,backTheta,bladeLengths.twin,c);
+    if (id===0 || id===1) {
+      ctx.save();
+      if(id===1){ctx.translate(neck[0],neck[1]);ctx.rotate(-.30);ctx.scale(1.16,.78);ctx.translate(-neck[0],-neck[1]);}
+      drawScarf(ctx, neck, bob, time + i * 1.4, c, moved || dashing ? 9 : 0);
+      ctx.restore();
+    } else if(id===3) {
+      const wave=Math.sin(time*3)*2+ (moved ? 5 : 0);
+      poly(ctx,[[neck[0]-6,neck[1]],[neck[0]-14,neck[1]+12],[hip[0]-23-wave,hip[1]+8],
+        [hip[0]-13,hip[1]+5],[hip[0]-14,hip[1]+10],[hip[0]+3,hip[1]-4],[neck[0]+7,neck[1]+11]],c.low,c.dark);
+    }
+    jointLimb(ctx, [hip, frontKnee, frontFoot], 9.6, c);
+    band(ctx, frontKnee, frontFoot, .62, .69, 9.1, c.dark);
+    path(ctx, [frontFoot, [frontFoot[0]+7,frontFoot[1]+.6]], '#302d3c', 7.1);
+    path(ctx, [[frontFoot[0]-2,frontFoot[1]+3.6],[frontFoot[0]+9,frontFoot[1]+3.6]], c.dark, 1.15);
+    jointLimb(ctx, [hip, [(hip[0]+shoulder[0])/2, hip[1]-17], shoulder], 11.4, c);
+    band(ctx, hip, shoulder, .16, .22, 12.8, c.dark);
+    path(ctx, [[shoulder[0]-3,shoulder[1]+8],[shoulder[0]+3,shoulder[1]+16]], c.dark, 2.2);
+    ctx.save(); ctx.translate(...shoulder);
+    if(id===0) {
+      shape(ctx,'M-7 -5 L4 -5 L9 -1 L1 6 L-5 9 L-12 3 Z',c.light,c.dark);
+      shape(ctx,'M-7 1 L1 2 L5 -1 M-3 10 L5 15',null,c.plate,1.3);
+    } else if(id===1) {
+      shape(ctx,'M-9 -6 L-6 -12 L0 -7 L6 -6 L12 -10 L13 -1 L6 5 L-3 4 Z',c.plate,c.dark);
+      shape(ctx,'M-9 1 L-3 0 L2 5 L-3 10 L-12 8 Z',c.edge,c.dark);
+      shape(ctx,'M-10 6 L-4 7 L-1 5',null,c.light,1.4);
+    } else if(id===2) {
+      shape(ctx,'M-15 2 L-18 -7 L-13 -5 L-17 -15 L-7 -8 L-6 -13 L5 -3 L7 3 L-4 10 L-13 8 Z',c.plate,c.low);
+      shape(ctx,'M-13 -8 L-6 -4 L-4 -7 L2 0 L-4 -1 L-6 1 Z',c.light);
+      shape(ctx,'M2 7 L9 4 L7 11 L1 16 L-4 12 Z',c.dark,c.low);
+    } else {
+      shape(ctx,'M-13 -7 L-2 -8 L9 -10 L14 -2 L10 7 L4 19 L-1 9 L-13 6 L-18 1 Z',c.plate,c.low);
+      shape(ctx,'M-13 -2 L0 3 L9 0 L4 6 L-2 8 L-8 5 Z',c.dark);
+    }
+    ctx.restore();
+    ctx.save(); ctx.translate(...head);
+    ctx.rotate(losing ? .44 : .008*lean - .19*recoil);
+    ctx.scale(.38,.38);
+    battleMask(ctx,id); ctx.restore();
+    blade(ctx,frontPalm,theta,bladeLengths[p.weapon],c,staff);
+    jointLimb(ctx, [shoulder, foreElbow, frontPalm], 7.65, c);
+    band(ctx, foreElbow,frontPalm,.45,.57,8.1,c.dark);
+    band(ctx, foreElbow,frontPalm,.70,.79,8.0,c.light);
+    disk(ctx, frontPalm[0],frontPalm[1],4.4,'#222033');
+    if (brace>.06) {
+      const arcX=10-guardHit*4, arcY=-62+sink;
+      ctx.beginPath(); ctx.arc(arcX,arcY,41,-.99,.91);
+      ctx.strokeStyle='rgba('+c.tint+','+(brace*.68)+')'; ctx.lineWidth=2.4+guardHit*2; ctx.stroke();
+      if(guardHit>0){
+        ctx.beginPath();ctx.arc(arcX,arcY,45,-.78,.70);
+        ctx.strokeStyle='rgba(239,255,255,'+guardHit+')';ctx.lineWidth=1.8;ctx.stroke();
+      }
+    }
+    if (fighting && p.flash > 0) halo(ctx, shoulder[0], shoulder[1]+15, 34, 40, '255,244,217', .38 * p.flash/.16);
+    ctx.restore();
+  }
+
+  function sparks(ctx, effect) {
+    const k = effect.age / .31, c = characters[effect.charId] || colors[effect.player];
+    const blocked = effect.type !== 'hit';
+    ctx.save();
+    ctx.translate(effect.x, effect.y);
+    const size=effect.big?1.65:1;
+    if(effect.type==='parry'){
+      ctx.beginPath();ctx.arc(0,0,16+64*k,0,Math.PI*2);
+      ctx.lineWidth=4*(1-k);ctx.strokeStyle='rgba(255,246,153,'+(1-k)+')';ctx.stroke();
+      path(ctx,[[-9,46*(1-k)],[9,-46*(1-k)]],'#fffbd6',2.8);
+    }
+    ctx.scale(effect.facing*size,size);
+    ctx.globalAlpha = 1 - k;
+    halo(ctx, 0, 0, (1 - k) * 28 + 1, (1 - k) * 22 + 1, c.tint, .61);
+    if(!blocked && k < .36) {
+      const spike=1-k/.36;
+      poly(ctx,[[-26*spike,-3*spike],[-5,-4],[-9*spike,-20*spike],[1,-5],
+        [12*spike,-13*spike],[5,0],[28*spike,3*spike],[4,5],[8*spike,19*spike],[-2,6]],'#fffbdf');
+    }
+    for (let n = 0; n < (blocked ? 6 : 10); n++) {
+      const a = n * 2.39996 + effect.seed * .53;
+      const r = (8 + k * 62) * (.51 + (n%4)*.16);
+      const tail = r * Math.min(1, .44 + k * .6);
+      path(ctx, [[Math.cos(a)*tail, Math.sin(a)*tail + k*k*6],
+        [Math.cos(a)*r,Math.sin(a)*r + k*k*10]], n%3 === 0 ? '#fffbd6' : c.light, 1.1 + (1-k)*1.4);
+    }
+    if (blocked) {
+      ctx.beginPath(); ctx.arc(0,0,7+k*20,0,2*Math.PI);
+      ctx.strokeStyle=c.light; ctx.lineWidth=1.3; ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function draw(ctx, s, time = 0, attract = false) {
+    ctx.save();
+    for (let i = 0; i < 2; i++) {
+      const p=s.players[i];
+      const fx=p.attackHit ? s.effects.find(e=>e.player===i && e.seed===p.combo%13) : null;
+      const blink=p.special && p.reverse && p.charId===2 && p.shifted && p.attackTime<.36;
+      if(blink || p.dashTime>0) {
+        ctx.save();
+        const start=blink ? p.originX : p.x-p.dashDir*48;
+        for(let n=1;n<=3;n++){
+          ctx.globalAlpha=(4-n)*.09;
+          renderFighter(ctx,{...p,x:mix(p.x,start,n/3),special:false,attackTime:-1,dashTime:0},i,time,attract,s.phase,s.winner,null);
+        }
+        ctx.restore();
+      }
+      renderFighter(ctx,p,i,time,attract,s.phase,s.winner,fx);
+    }
+    if (attract || s.phase === 'countdown' || s.phase === 'fight') {
+      for (let i = 0; i < 2; i++) {
+        const p = s.players[i], c = colors[i];
+        const x = Math.round(p.x + p.facing * 7);
+        const y = Math.round(p.y - (attract ? 171 : 150));
+        ctx.save();
+        ctx.translate(x, y);
+        poly(ctx, [[-14,-7],[12,-7],[15,-4],[15,7],[-12,7],[-14,5]], '#1b192b', c.dark);
+        poly(ctx, [[-3,10],[3,10],[0,13.3]], c.light);
+        ctx.font = 'bold 10px "Consolas", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = c.light;
+        ctx.fillText('P' + (i + 1), .5, .5);
+        ctx.restore();
+      }
+    }
+    if(s.phase==='fight')for(const wave of s.waves) {
+      ctx.save();ctx.translate(wave.x,wave.y);
+      const size=wave.ex?1.45:1;
+      ctx.scale(wave.facing*size,wave.reverse ? size*.72 : size);
+      if(wave.reverse){
+        for(let n=0;n<4;n++){
+          const dx=-20-n*18;
+          path(ctx,[[dx,22],[dx-13,12+Math.sin(time*25+n)*6]],'#97efff',2);
+        }
+      }
+      halo(ctx,0,0,61,42,'31,218,255',.9);
+      shape(ctx,'M-65 -14 Q21 -45 24 1 Q17 39 -63 14 L-22 4 L-50 -2 L-10 -5 Z','#0dd9ff','#cffaff',2);
+      shape(ctx,'M-45 -8 Q24 -18 15 3 Q9 14 -30 8 L-6 1 Z','#fff');
+      ctx.restore();
+    }
+    if(s.phase!=='matchover') for (const e of s.effects) sparks(ctx,e);
+    ctx.restore();
+  }
+
+  window.ArenaCombat = { create, step, draw, skeleton, weapons, skills, arts, reverseArts, drawPortrait };
+})();
