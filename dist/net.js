@@ -2,6 +2,7 @@
   "use strict";
 
   const scriptUrl = document.currentScript?.src || location.href;
+  const githubPages = location.hostname.endsWith(".github.io");
   const api = "/arena-api";
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const peerPrefix = "stick-duel-arena-v1-";
@@ -289,7 +290,7 @@
     async create(callbacks = {}, options = {}) {
       const relay = window.ArenaRelay;
       if (relay && location.origin === relay.publicOrigin) return relay.open(null, callbacks, session);
-      if (location.protocol === "file:") return internetRoom(null, callbacks);
+      if (githubPages || location.protocol === "file:") return internetRoom(null, callbacks);
       if (await service()) {
         return options.transport === "internet" ? internetRoom(null, callbacks) : localRoom(null, callbacks);
       }
@@ -305,14 +306,14 @@
       if (code.startsWith("R")) {
         const relay = window.ArenaRelay;
         if (!relay) throw new Error("请打开游戏的在线版本加入这个房间。");
-        if (location.origin !== relay.publicOrigin && (location.protocol === "file:" || await service())) {
+        if (location.origin !== relay.publicOrigin && (githubPages || location.protocol === "file:" || await service())) {
           location.assign(relay.publicOrigin + "/?room=" + code);
           throw new Error("正在打开在线对战房间…");
         }
         return relay.open(code, callbacks, session);
       }
       if (code.startsWith("P")) return internetRoom(code, callbacks);
-      if (!await service()) throw new Error("这是局域网房间，请连接同一网络并打开房主的邀请链接");
+      if (githubPages || !await service()) throw new Error("这是局域网房间，请连接同一网络并打开房主的邀请链接");
       return localRoom(code, callbacks);
     },
     async inviteUrl(code) {
