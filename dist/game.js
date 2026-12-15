@@ -6,13 +6,14 @@
   const sound = window.ArenaAudio;
   const names = ['落日云城','雨夜街区','深空轨道'];
   const traits = {katana:'均衡',staff:'长距',twin:'速攻'};
-  const actions = ['special','left','right','jump','attack','guard','dash'];
+  const actions = ['medium','heavy','grab','special','left','right','jump','attack','guard','dash'];
   const keysets = [
-    {KeyU:'special',KeyA:'left',KeyD:'right',KeyW:'jump',KeyJ:'attack',KeyK:'guard',KeyL:'dash'},
-    {Digit4:'special',Numpad4:'special',ArrowLeft:'left',ArrowRight:'right',ArrowUp:'jump',Digit1:'attack',Digit2:'guard',Digit3:'dash',Numpad1:'attack',Numpad2:'guard',Numpad3:'dash'}
+    {KeyI:'medium',KeyO:'heavy',KeyH:'grab',KeyU:'special',KeyA:'left',KeyD:'right',KeyW:'jump',KeyJ:'attack',KeyK:'guard',KeyL:'dash'},
+    {Digit5:'medium',Numpad5:'medium',Digit6:'heavy',Numpad6:'heavy',Digit0:'grab',Numpad0:'grab',Digit4:'special',Numpad4:'special',ArrowLeft:'left',ArrowRight:'right',ArrowUp:'jump',Digit1:'attack',Digit2:'guard',Digit3:'dash',Numpad1:'attack',Numpad2:'guard',Numpad3:'dash'}
   ];
   const fresh = () => Object.fromEntries(actions.map(a => [a,false]));
   const keys = new Set();
+  const touchStrike=['attack','attack'];
   const touchHeld = [fresh(),fresh()];
   const hud = [...document.querySelectorAll('.fighter-hud')];
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -48,7 +49,7 @@
   let frameId=0, inputId=0, ack=0, historyInputs=[], lastReceived=0, interval=40;
   let prediction = null, lastPing = 0, latency = null;
   let invited = new URLSearchParams(location.search).has('room');
-  const impulseActions = ['jump','dash','attack','special','guard'];
+  const impulseActions = ['jump','dash','attack','medium','heavy','grab','special','guard'];
   let localImpulses = [fresh(),fresh()], remoteImpulses = fresh();
   let online = false, running = false, paused = false, enabled = true;
   let room = null, ready = false, pending = false, attempt = 0, statusText = '';
@@ -91,7 +92,7 @@
       guestReady,hostArmed,invited,latency,code:room?.code||''};
   }
   function pushSetup() {
-    send({type:'setup',version:5,arena,gear,chars,skills,guestReady,hostArmed});
+    send({type:'setup',version:7,arena,gear,chars,skills,guestReady,hostArmed});
   }
   function canPick(slot) {
     return (slot===0||slot===1) && (!running||state.phase==='matchover') && (!online || (ready && slot===(room.isHost?0:1)));
@@ -188,16 +189,24 @@
   }
   const binding = (letters,text) => '<span class="binding"><span class="keys">'+letters.map(k=>'<kbd>'+k+'</kbd>').join('')+'</span>'+text+'</span>';
   function buildGuides() {
-    const labels = ['移动','跳跃','攻击','防御','身法','必杀'];
-    const groups = [[['A','D'],['W'],['J'],['K'],['L'],['U']],[['←','→'],['↑'],['1'],['2'],['3'],['4']]];
+    const labels = ['移动','跳跃','轻击','中击','重击','投技','防御','身法','必杀'];
+    const groups = [[['A','D'],['W'],['J'],['I'],['O'],['H'],['K'],['L'],['U']],[['←','→'],['↑'],['1'],['5'],['6'],['0'],['2'],['3'],['4']]];
     const seats = cpu ? [0] : online ? [room && !room.isHost ? 1 : 0] : [0,1];
     if (smallTouchScreen) {
-      $('control-rows').textContent='左侧滑动移动，上拨跳跃。右侧按住攻击可连续出招，按住防御可格挡。';
+      $('control-rows').textContent='前进＋轻击出中击，格挡＋轻击可投技或拆投。';
     } else {
       $('control-rows').innerHTML = seats.map((seat,index) => '<div class="control-row p'+(seat+1)+'"><span class="player-label">P'+(seat+1)+'</span>'+groups[index].map((g,j)=>binding(g,labels[j])).join('')+'</div>').join('');
     }
     if (touch) window.ArenaTouch.build($('touch-deck'), seats, (i,action,pressed) => {
       if (pressed && (!running || paused || state.phase==='matchover' || $('guide').open || $('ak-result')?.hidden===false)) return;
+      if(action==='attack'){
+        if(pressed){
+          const p=state.players[online && room && !room.isHost?1:i];
+          const held=touchHeld[i];
+          touchStrike[i]=!held.guard && (p.facing===1?held.right:held.left) && p.attackTime<0?'medium':'attack';
+        }
+        action=touchStrike[i];
+      }
       touchHeld[i][action] = pressed;
       if (pressed) recordPress(localImpulses[i],action,playerInputs(i));
       transmitInput(true);
@@ -214,7 +223,7 @@
     if (running && state.phase!=='matchover') { togglePause(); return; }
     sound.unlock(); sound.play('start');
     state=create(gear,arena,chars,skills); running=true; paused=false; cue=''; remote=fresh(); remoteImpulses=fresh(); clearInputs();
-    frameId=0; ack=0; historyInputs=[];thinkAt=0;
+    timeline.length=0;lastCorrection=0;frameId=0; ack=0; historyInputs=[];thinkAt=0;
     roundId++; guestReady=false;hostArmed=false;prediction=null;
     lastFrame=performance.now(); snapshotAt=0; hudCache='';
     send({type:'start',arena,gear,chars,skills,state,roundId}); syncControls(); updateHud();
@@ -229,11 +238,17 @@
     const meter=document.createElement('div');
     meter.className='art-meter';
     meter.innerHTML='<div><i></i></div><b></b>';
-    el.append(meter);
+    const guard=document.createElement('div');
+    guard.className='guard-track';
+    guard.innerHTML='<i></i>';
+    guard.setAttribute('role','meter');
+    guard.setAttribute('aria-label','防御槽');
+    guard.setAttribute('aria-valuemin','0');guard.setAttribute('aria-valuemax','100');
+    el.append(guard,meter);
     const combo=document.createElement('div');
     combo.className='combo-count p'+i;
     $('screen').append(combo);
-    return {meter,fill:meter.querySelector('i'),label:meter.querySelector('b'),combo};
+    return {meter,guard,fill:meter.querySelector('i'),label:meter.querySelector('b'),combo};
   });
   function updateMeters(){
     state.players.forEach((p,i)=>{
@@ -241,6 +256,13 @@
       const reverse=p.special ? p.reverse : p.speed*p.facing<0 && !p.stun && !p.dashTime;
       const art=(reverse ? window.ArenaCombat.reverseArts : window.ArenaCombat.arts)[p.charId];
       const energy=Math.floor(p.energy);
+      const poise=Math.ceil(p.poise);
+      if(ui.poise!==poise){
+        ui.poise=poise;
+        ui.guard.setAttribute('aria-valuenow',poise);
+        ui.guard.firstElementChild.style.transform='scaleX('+poise/100+')';
+        ui.guard.classList.toggle('risk',poise<=34);
+      }
       const label=(p.energy>=100?'EX · ':'')+art.name+(p.artCool>0?'  '+p.artCool.toFixed(1):'');
       if(ui.label.textContent!==label)ui.label.textContent=label;
       if(ui.energy!==energy){
@@ -250,7 +272,9 @@
       let combo='';
       if(p.special && p.attackTime<.48)combo=(p.ex?'EX ':'')+art.name;
       if(p.streak>0 && p.hits>1)combo=p.hits+' HITS';
-      if(p.counter>0)combo=p.special && p.riposte?'金钟反击':'PARRY';
+      if(p.callTime>0)combo=p.call;
+      if(p.kind==='charge' && p.attackTime<.5)combo='蓄力';
+      ui.combo.classList.toggle('notice',!!combo&&!combo.includes('HITS'));
       if(ui.combo.textContent!==combo)ui.combo.textContent=combo;
     });
   }
@@ -304,29 +328,99 @@
       send({type:'input',input,roundId,id:inputId});
     }
   }
-  function computer(now) {
-    if(state.phase!=='fight')return {};
-    if(now<thinkAt)return cpuInput;
-    thinkAt=now+105+Math.random()*125;
-    const [human,bot]=state.players, dx=human.x-bot.x, distance=Math.abs(dx);
-    const reach=weapons[bot.weapon].reach;
-    const forward=dx>0?'right':'left', back=dx>0?'left':'right';
-    const decision=Math.random();
-    cpuInput={};
-    if((human.attackTime>=0 && distance<165 || state.waves.some(w=>w.player===0 && Math.abs(w.x-bot.x)<145)) && decision<.56)cpuInput.guard=true;
-    else if(!bot.artCool && distance<(bot.charId===1?590:175) && decision<.32){
-      cpuInput.special=true;
-      const counter=[human.y<340,distance<145,distance>95,human.attackTime>=0];
-      if(counter[bot.charId] && decision<.18)cpuInput[back]=true;
+  let habits={rush:0,shell:0},botRelease=0,lastObserved=-1;
+  function computer(now,dt) {
+    if(state.phase!=='fight'){
+      habits={rush:0,shell:0};lastObserved=-1;thinkAt=0;return {};
     }
-    else if(distance>reach-14){
+    const [human,bot]=state.players,dx=human.x-bot.x,d=Math.abs(dx);
+    const forward=dx>0?'right':'left',back=dx>0?'left':'right';
+    if(lastObserved!==human.combo){
+      lastObserved=human.combo;
+      if(human.combo)habits.rush=Math.min(1,habits.rush+.26);
+    }
+    habits.rush=Math.max(0,habits.rush-dt*.29);
+    habits.shell=Math.max(0,Math.min(1,habits.shell+dt*(human.guard?1.5:-.55)));
+    if(now<thinkAt)return now<botRelease?cpuInput:{};
+    const {normal,currentMove}=window.ArenaCombat;
+    const reach=normal(bot,'light').reach,mid=normal(bot,'medium').reach;
+    const w=currentMove(human),t=human.attackTime;
+    const danger=t>=0 && t<w.windup+w.active && d<w.reach+30;
+    const whiff=t>=w.windup+w.active && t<w.windup+w.active+w.recovery-.06;
+    const wave=state.waves.some(x=>x.player===0 && Math.abs(x.x-bot.x)<125);
+    const roll=Math.random(),chance=()=>Math.random();
+    let delay=115+chance()*80;
+    cpuInput={};
+    if(bot.grabbed && roll<.32)cpuInput.grab=true;
+    else if(bot.down && bot.down<.47 && roll<.52)cpuInput={[back]:true,dash:true};
+    else if(bot.attackHit && bot.follow && roll<.82){
+      if(isFinisher(bot) && !bot.artCool)cpuInput.special=true;
+      else if(!isFinisher(bot))cpuInput.attack=true;
+    }else if(bot.counter || whiff && d<mid+12 && roll<.74){
+      cpuInput=d<reach?{attack:true}:{medium:true};
+    }else if(human.down){
+      if(d>80)cpuInput[forward]=true;
+      else if(roll<.33)cpuInput[back]=true;
+    }else if((danger || wave) && roll<.48+.32*habits.rush){
+      if(human.kind==='grab' || wave && roll<.16)cpuInput.jump=true;
+      else if(human.kind==='charge' && d<reach)cpuInput.attack=true;
+      else if(bot.poise<26 && !bot.dashCool)cpuInput={[back]:true,dash:true};
+      else cpuInput.guard=true;
+    }else if(habits.shell>.46 && roll<.76){
+      if(d<55)cpuInput.grab=true;
+      else if(d<mid && roll<.36){cpuInput.heavy=true;delay=395;}
+      else cpuInput[forward]=true;
+    }else if(!bot.artCool && d<(bot.charId===1?555:153) && roll<.21){
+      cpuInput.special=true;cpuInput.guard=bot.energy>=100;
+      if([human.y<337,d<121,d>95,danger][bot.charId])cpuInput[back]=true;
+    }else if(d>mid){
       cpuInput[forward]=true;
-      if(distance>230 && decision<.25)cpuInput.dash=true;
-      if(decision>.87)cpuInput.jump=true;
-    }else if(decision<.62)cpuInput.attack=true;
-    else if(decision<.82)cpuInput[back]=true;
+      if(d>246 && roll<.26)cpuInput.dash=true;
+      if(roll>.89)cpuInput.jump=true;
+    }else if(roll<.48)cpuInput[d<reach && chance()<.78?'attack':'medium']=true;
+    else if(roll<.62)cpuInput.heavy=true;
+    else if(roll<.81)cpuInput[back]=true;
     else cpuInput.guard=true;
+    thinkAt=now+delay;
+    const pulse=cpuInput.attack||cpuInput.medium||cpuInput.heavy||cpuInput.special||cpuInput.grab;
+    botRelease=now+(pulse?delay*.65:delay);
     return cpuInput;
+  }
+  function isFinisher(p){return p.kind==='heavy'||p.kind==='charge';}
+
+  // Rewind only the current live exchange. Never undo a settled round.
+  const timeline=[];
+  let lastCorrection=0;
+  function correctedStep(now,dt,local,guest){
+    if(state.phase!=='fight'){
+      timeline.length=0;lastCorrection=0;
+      return step(state,[local,guest],dt);
+    }
+    while(timeline.length && timeline[0].at<now-95)timeline.shift();
+    const changed=timeline.length && actions.some(a=>guest[a]!==timeline[timeline.length-1].guest[a]);
+    const delay=Math.min(83,Math.max(0,(latency||0)*.5-dt*500));
+    const extra=[];
+    if(changed && delay>6){
+      const index=timeline.findIndex(f=>f.at>=now-delay && f.at>lastCorrection);
+      if(index>=0){
+        lastCorrection=timeline[index].at;
+        state=structuredClone(timeline[index].before);
+        for(const record of timeline.slice(index)){
+          record.before=structuredClone(state);
+          record.guest=guest;
+          const next=step(state,[record.local,guest],record.dt);
+          for(const event of next){
+            if(!record.events.some(old=>old.player===event.player && old.type===event.type))extra.push(event);
+          }
+          record.events=next;
+          if(state.phase!=='fight'){timeline.length=0;return extra;}
+        }
+      }
+    }
+    const before=structuredClone(state);
+    const events=step(state,[local,guest],dt);
+    timeline.push({before,at:now,local,guest,dt,events});
+    return extra.concat(events);
   }
 
   function simulate(now,dt) {
@@ -335,8 +429,8 @@
     if (online && !room?.isHost) { transmitInput(); return; }
     if (online && now-latestInputAt>750) remote=fresh();
     const p1=withPresses(playerInputs(0),localImpulses[0]);
-    const p2=online ? withPresses(remote,remoteImpulses) : cpu ? computer(now) : withPresses(playerInputs(1),localImpulses[1]);
-    const events=step(state,[p1,p2],dt);
+    const p2=online ? withPresses(remote,remoteImpulses) : cpu ? computer(now,dt) : withPresses(playerInputs(1),localImpulses[1]);
+    const events=online?correctedStep(now,dt,p1,p2):step(state,[p1,p2],dt);
     localImpulses=[fresh(),fresh()];remoteImpulses=fresh();
     events.forEach(e => sound.play(e.type,e.player));
     if (online && (now-snapshotAt>=(room?.transport==='直连'?29:45) || events.length || state.phase==='matchover')) {
@@ -395,11 +489,11 @@
   function validGear(value){return Array.isArray(value)&&value.length===2&&value.every(v=>typeof v==='string'&&Object.hasOwn(weapons,v));}
   function validSetup(msg){return validGear(msg.gear)&&Number.isInteger(msg.arena)&&msg.arena>=0&&msg.arena<names.length;}
   function validState(s) {
-    return s && Array.isArray(s.waves) && s.waves.length<=4 && s.waves.every(w=>w && Number.isFinite(w.x) && Number.isFinite(w.y) && (w.player===0||w.player===1)) && Array.isArray(s.players) && s.players.length===2 && s.players.every(p=>p && Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.hp)&&Number.isInteger(p.charId)&&p.charId>=0&&p.charId<4&&Number.isFinite(p.energy)&&Number.isFinite(p.artCool)&&Object.hasOwn(window.ArenaCombat.skills,p.skill)&&Object.hasOwn(weapons,p.weapon)) && Array.isArray(s.effects) && s.effects.length<300 && Array.isArray(s.scores) && s.scores.length===2 && ['fight','countdown','roundover','matchover'].includes(s.phase) && Number.isFinite(s.timeLeft) && Number.isFinite(s.phaseTime);
+    return s && Array.isArray(s.waves) && s.waves.length<=4 && s.waves.every(w=>w && Number.isFinite(w.x) && Number.isFinite(w.y) && (w.player===0||w.player===1)) && Array.isArray(s.players) && s.players.length===2 && s.players.every(p=>p && Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.hp)&&Number.isInteger(p.charId)&&p.charId>=0&&p.charId<4&&Number.isFinite(p.poise)&&p.held&&Number.isFinite(p.energy)&&Number.isFinite(p.artCool)&&Object.hasOwn(window.ArenaCombat.skills,p.skill)&&Object.hasOwn(weapons,p.weapon)) && Array.isArray(s.effects) && s.effects.length<300 && Array.isArray(s.scores) && s.scores.length===2 && ['fight','countdown','roundover','matchover'].includes(s.phase) && Number.isFinite(s.timeLeft) && Number.isFinite(s.phaseTime);
   }
   function receive(msg) {
     if (!room || !msg || typeof msg!=='object') return;
-    if ((msg.type==='setup'||msg.type==='hello') && msg.version!==5) {
+    if ((msg.type==='setup'||msg.type==='hello') && msg.version!==7) {
       leaveRoom('双方游戏版本不同，请刷新页面后重新开房。');
       return;
     }
@@ -432,10 +526,10 @@
       running=true; paused=false; clearInputs(); hudCache=''; syncControls(); updateHud();
       if(touch) $('cabinet').scrollIntoView({block:'nearest'});
     } else if (running && msg.type==='frame' && msg.roundId===roundId && validState(msg.state)) {
-      if(Array.isArray(msg.events))msg.events.slice(0,10).forEach(e=>{
-        if(e && ['hit','block','swing','dash','round','flare','tide','bolt','bell','parry','super'].includes(e.type))sound.play(e.type,e.player);
-      });
       if(!Number.isSafeInteger(msg.frameId) || msg.frameId<=lastReceived)return;
+      if(Array.isArray(msg.events))msg.events.slice(0,10).forEach(e=>{
+        if(e && ['slam','wind','charge','crush','hit','block','swing','dash','round','flare','tide','bolt','bell','parry','super'].includes(e.type))sound.play(e.type,e.player);
+      });
       lastReceived=msg.frameId;
       const now=performance.now();
       if(guestAt)interval=Math.max(16,Math.min(85,interval*.75+(now-guestAt)*.25));
@@ -481,7 +575,7 @@
       if(!room){earlyReady=true;return;}
       ready=true;setInfo(room.isHost?'好友已加入，可以开始对战。':'已加入房间，由房主开始对战。');
       syncControls();buildGuides();setStatus('好友已就位');sound.play('select');
-      if(room.isHost) pushSetup(); else send({type:'hello',version:5});
+      if(room.isHost) pushSetup(); else send({type:'hello',version:7});
       inbox.splice(0).forEach(receive);
     }
     const callbacks={

@@ -5,25 +5,25 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0c0d11">
   <meta name="description" content="NEON CLASH 霓虹对决，一款可以邀请朋友参加的 3D 火柴人格斗街机。">
-  <title>NEON CLASH 霓虹对决 3D · Pixel Arcade</title>
+  <title>NEON CLASH 霓虹对决 3D · 决胜时刻</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%23ffcd36'/%3E%3Cpath d='M6 7h5l10 12-4 4L6 12zm20 0v5L12 26l-5-5L21 7z' fill='%230d1110'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./arcade.css">
   <link rel="stylesheet" href="./health.css">
-  <link rel="stylesheet" href="./showdown.css">
+  <link rel="stylesheet" href="./showdown.css?v=7">
   <link rel="preload" as="image" href="./clash.jpg?v=6">
   <script defer src="./icons.js"></script>
   <script defer src="./scenery.js"></script>
   <script defer src="./camera.js"></script>
-  <script defer src="./combat.js"></script>
-  <script defer src="./health.js"></script>
+  <script defer src="./combat.js?v=7"></script>
+  <script defer src="./health.js?v=7"></script>
   <script defer src="./relay.js"></script>
   <script defer src="./net.js"></script>
-  <script defer src="./audio.js"></script>
-  <script defer src="./touch.js"></script>
+  <script defer src="./audio.js?v=7"></script>
+  <script defer src="./touch.js?v=7"></script>
   <script defer src="./vendor/three-160.min.js"></script>
-  <script defer src="./arena3d.js"></script>
-  <script defer src="./game.js"></script>
+  <script defer src="./arena3d.js?v=7"></script>
+  <script defer src="./game.js?v=7"></script>
   <script defer src="./arcade.js"></script>
 </head>
 <body>
@@ -73,10 +73,11 @@
     <section class="controls panel" id="controls"><div class="controls-title"><span data-i="key"></span><h2>操作指南</h2></div><div id="control-rows"></div></section>
   </main>
   <dialog id="guide"><div class="dialog-title"><h2>玩法说明</h2><button id="close-guide" aria-label="关闭"><span data-i="close"></span></button></div><p>每局 60 秒，先赢两局获胜。联机时双方各用 P1 键位。</p>
-    <h3>连招与反击</h3><p>普攻击中后再点攻击，第三击挑飞。命中后也可接身法或必杀。即将受击时按防御可精准格挡，立刻按攻击可以反击。</p>
+    <h3>连招与反击</h3><p>轻击命中后连点两次，接中击、重击挑飞。也可接身法或必杀。长按重击蓄力，打空或普通重击被挡后容易被反击。</p>
+    <h3>防守与投技</h3><p>挡普攻只消耗防御槽，松开防御后逐渐恢复。受击前 5 帧点防御可精准格挡。贴身按投技或防御＋轻击，刚被抓时同样操作可拆投。倒地按身法或跳跃快速起身。</p>
     <h3>必杀 / 后退方向＋必杀</h3>
     <p>烬刃　炎牙突进 / 升焰对空<br>青岚　潮汐远射 / 退潮后撤低波<br>紫电　雷闪连击 / 折影近身绕背<br>曜影　震岳破防 / 金钟受击反击</p>
-    <p>后退方向随对手位置切换。两招共用 2.6 秒冷却，能量满时自动强化下一招。</p>
+    <p>后退方向随对手位置切换。两招共用 2.6 秒冷却，满能量时按住防御再按必杀，主动释放 EX。</p><p>EX　烬刃起手短暂无敌 · 青岚气浪提速增大 · 紫电刷新身法 · 曜影恢复防御槽。</p>
     <button class="primary" id="guide-ok"><strong>知道了</strong></button></dialog>
   <div class="sr-only" role="status" id="announcer"></div>
 </body>

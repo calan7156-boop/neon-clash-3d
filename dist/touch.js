@@ -1,12 +1,13 @@
 (() => {
   'use strict';
 
-  const buttonLabels = { left:'左移', right:'右移', jump:'跳跃', guard:'格挡', dash:'身法', attack:'攻击', special:'必杀' };
+  const buttonLabels = { left:'左移', right:'右移', jump:'跳跃', guard:'格挡', dash:'身法', attack:'轻击', heavy:'重击', special:'必杀' };
   const actionPaths = {
     special:'M14 2 3 14h7l-1 8 12-13h-8z',
     jump:'M12 19V5m-6 6 6-6 6 6',
     guard:'m12 3 7.7 3v5.7c0 4.9-3.5 7.7-7.7 10-4.2-2.3-7.7-5.1-7.7-10V6z',
     dash:'M3 7h5M2 12h7m-4 5h3m1.5-1.5 7.7-7.7m-4.7-.3h5v5',
+    heavy:'M2 16 14 4l5 5L7 21zm4-4 6 6m2-9 6-6M3 7l3-3',
     attack:'M4 19.8 8 16m-2.7-2.4 5.4 5.2m-2.4-3.6L17 5.4 21 3l-1.7 5.5-8.6 9.2'
   };
   let instance;
@@ -47,7 +48,7 @@
     const guide=document.getElementById('guide');
     if(guide&&!guide.querySelector('.tc-help')){
       const help=makeControl('section','tc-help');
-      help.append(makeControl('h3','','触控操作'),makeControl('p','','在左侧滑动切换方向，上划跳跃。右手按住攻击可以连续出招，也可以按住格挡。身法按钮的条纹退去后即可再次使用。'));
+      help.append(makeControl('h3','','触控操作'),makeControl('p','','在左侧滑动切换方向，上划跳跃。轻击点按出招，前进＋轻击出中击。格挡＋轻击投技，格挡＋必杀释放 EX。'));
       const actions=guide.querySelector('h3');
       if(actions)actions.before(help);else guide.append(help);
     }
@@ -208,7 +209,7 @@
       const up=makeControl('span','tc-up','⌃');up.setAttribute('aria-hidden','true');
       stick.append(l,r,knob,up);move.append(caption,stick);
       const actionGroup=makeControl('div','tc-actions');
-      for(const action of ['jump','special','guard','dash','attack']){
+      for(const action of ['jump','special','guard','dash','heavy','attack']){
         const node=button(seat,action,'tc-key tc-'+action);
         node.append(svg(action),makeControl('span','tc-key-label',buttonLabels[action]));actionGroup.append(node);
         if(action==='dash')dashKeys.push(node);
@@ -227,7 +228,7 @@
         panels.forEach((panel,i)=>{
           const key=panel.querySelector('.tc-special'),p=fighters[i];
           if(!p)return;
-          const text=p.artCool>0?p.artCool.toFixed(1):p.energy>=100?'超必杀':'必杀';
+          const text=p.artCool>0?p.artCool.toFixed(1):p.energy>=100 && p.guard?'EX':'必杀';
           const label=key.querySelector('.tc-key-label');
           if(label.textContent!==text)label.textContent=text;
           key.classList.toggle('charged',p.energy>=100);

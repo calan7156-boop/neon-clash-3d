@@ -104,6 +104,23 @@
     lastPlayed.set(key, now);
     const side = player === 1 ? .22 : -.22;
     switch (type) {
+      case 'wind':
+        voice('noise',240,2100,.22,.23,0,side);
+        voice('triangle',74,170,.19,.18,0,side);
+        break;
+      case 'charge':
+        voice('sine',250,960,.23,.17,0,side);
+        voice('triangle',520,1760,.21,.07,.018,side);
+        break;
+      case 'slam':
+        voice('sine',155,39,.29,.58,0,-side);
+        voice('noise',2400,175,.17,.51,.006,-side);
+        voice('triangle',90,45,.23,.34,.043,-side);
+        break;
+      case 'crush':
+        voice('noise',5300,670,.28,.55,0,side);
+        for(let i=0;i<4;i++)voice('triangle',1700+i*445,480+i*210,.18,.12,i*.027,side);
+        break;
       case 'swing':
         voice('noise', 1050, 6000, .105, .34, 0, side);
         break;

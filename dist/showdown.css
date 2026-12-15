@@ -221,3 +221,24 @@ body:has(#depth[aria-pressed=true]) .ak-portrait-graphic i {
   .arcade-on .topbar .top-button:not(#depth)>span:last-child{display:none}
   .arcade-on .topbar .top-button:not(#depth){min-width:34px;justify-content:center}
 }
+.guard-track {
+  height:clamp(4px,.42vw,7px); margin:2px 0 3px; background:#121423ed;
+  box-shadow:0 1px 0 #080710,0 0 0 1px #080710aa;
+  transform:skewX(-16deg); overflow:hidden;
+}
+.guard-track i {display:block;height:100%;transform-origin:left;background:repeating-linear-gradient(90deg,#baffdc 0 calc(10% - 2px),#41766b 0 10%)}
+.two .guard-track i {transform-origin:right}
+.guard-track.risk i {background:#ff673e}
+.combo-count.notice {font:italic 950 clamp(15px,2.15vw,35px) var(--ui);color:#fff1b1;text-shadow:0 2px 0 #6c2111,0 0 12px #000}
+.arcade-on #guide {max-height:88dvh;overflow:auto;width:min(660px,calc(100vw - 22px))}
+.arcade-on #guide .control-row {display:flex;align-items:center;flex-wrap:wrap}
+.arcade-on #guide .binding {white-space:nowrap;font-size:12px}
+.tc-actions {grid-template-areas:"jump special heavy" "guard dash attack"}
+.tc-key.tc-heavy {grid-area:heavy;background:linear-gradient(#61291b,#341921);border-color:#ff9660;color:#ffe6ca}
+.tc-key.tc-attack,.tc-key.tc-heavy {flex-direction:row;border-radius:14px;gap:3px;min-height:0}
+.tc-key.tc-attack svg,.tc-key.tc-heavy svg {width:17px;height:17px}
+.tc-heavy.is-held {color:#fff;background:#ae4328}
+@media (max-height:540px),(max-width:700px){
+  .guard-track {height:3px;margin:1px 0 2px}
+  .tc-key.tc-heavy svg,.tc-key.tc-attack svg {display:none}
+}

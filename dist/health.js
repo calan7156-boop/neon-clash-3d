@@ -105,7 +105,7 @@
     const effects = state.effects || [];
     for (let i = effects.length - 1; i >= 0; i--) {
       const effect = effects[i];
-      if (effect.player === 1 - index && (effect.type === 'block' || effect.type === 'hit')) {
+      if (effect.player === 1 - index && ['block','hit','slam'].includes(effect.type)) {
         return effect.type === 'block';
       }
     }

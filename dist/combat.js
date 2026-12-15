@@ -73,18 +73,32 @@
     const tipX = bladeLengths[p.weapon] + (staff ? 2 : 3);
     const tipY = staff ? -1 : -7.2;
     const projectedTip = tipX*Math.cos(angle) - tipY*Math.sin(angle);
-    return key(weapons[p.weapon].reach/FIGHTER_SCALE-projectedTip,
-      k.grip[1]+aim*12,angle,k.lean,k.drop,k.plant);
+    const reach=normal(p).reach/FIGHTER_SCALE;
+    const [lean,drop,plant]=[[6,2,5],[-4,-2,0],[7,6,7],[-2,3,1]][p.charId];
+    const power=isHeavy(p)?1:p.kind==='light' ? .33:.65;
+    return key(reach-projectedTip,k.grip[1]+aim*12+drop*power,angle,
+      k.lean*power+lean,k.drop*power+drop,k.plant*power+plant);
   }
   function activePose(p,frames,progress) {
     return contactKey(p,blendKey(frames[1],frames[2],ease(clamp(progress,0,1))));
   }
   function attackPose(p,t,rest) {
-    const w = weapons[p.weapon], frames = strokes[p.weapon][p.combo%2 ? 0 : 1];
-    const loaded = frames[0], contact = contactKey(p,frames[1]);
-    const loadTime = w.windup * (p.weapon==='staff' ? .61 : .55);
+    const w = normal(p), frames = strokes[p.weapon][p.combo%2 ? 0 : 1];
+    const contact=contactKey(p,frames[1]);
+    const heavyLoad=[
+      key(-8,-105,-2.34,-17,12,-9),key(-22,-66,-2.81,-18,5,-12),
+      key(4,-28,.83,-9,21,-4),key(-4,-111,-1.95,-13,17,-8)
+    ];
+    const loaded=isHeavy(p)?heavyLoad[p.charId]:
+      p.kind==='light'?blendKey(rest,frames[0],.35):frames[0];
+    if(p.kind==='grab')return blendKey(rest,key(39,-67,-1.25,17,7,9),Math.sin(Math.PI*clamp(t/.49,0,1)));
+    if(p.kind==='light' && t>w.windup+w.active)
+      return blendKey(contactKey(p,frames[2]),rest,ease(clamp((t-w.windup-w.active)/w.recovery,0,1)));
+    const loadTime = isHeavy(p)?Math.min(.16,w.windup*.72):w.windup*(p.weapon==='staff' ? .61:.55);
+    if(p.kind==='charge' && t<.38)return loaded;
     if (t < loadTime) return blendKey(rest,loaded,ease(clamp(t/loadTime,0,1)));
-    if (t < w.windup) return blendKey(loaded,contact,ease((t-loadTime)/(w.windup-loadTime)));
+    const releaseAt=p.kind==='charge' ? .38:loadTime;
+    if (t < w.windup) return blendKey(loaded,contact,ease((t-releaseAt)/(w.windup-releaseAt)));
     if (t < w.windup+w.active) {
       return activePose(p,frames,(t-w.windup)/w.active);
     }
@@ -98,15 +112,18 @@
   function fighter(i, weapon, charId, skill) {
     return {
       x: i ? 720 : 280, y: GROUND, vx: 0, vy: 0, facing: i ? -1 : 1,
-      energy: 0, artCool: 0, special: false, ex: false, artBuffer: 0, artHeld: false,
+      energy: 0, artCool: 0, special: false, ex: false, artBuffer: 0,
       reverse: false, queueReverse: false, shifted: false, riposte: false, originX: 0,
-      airborneStrike: false, follow: 0, guardBuffer: 0, guardHeld: false,
-      counter: 0, guardTime: 0, parryCool: 0, hits: 0, streak: 0, chain: 0, strikeIndex: 0,
+      airborneStrike: false, follow: 0, guardBuffer: 0,
+      counter: 0, parryCool: 0, hits: 0, streak: 0, chain: 0, strikeIndex: 0,
+      held:{},kind:'light',queued:'light',queueEX:false,blockTime:0,poise:100,guardDelay:0,
+      parryWindow:0,techBuffer:0,grabbed:0,throwPose:0,down:0,safe:0,wall:0,falling:false,
+      juggle:0,bounced:false,reel:0,reaction:'',call:'',callTime:0,
       hp: 100, weapon: Object.hasOwn(weapons, weapon) ? weapon : 'katana',
       charId: Number.isInteger(charId) && characters[charId] ? charId : i,
       skill: Object.hasOwn(skills, skill) ? skill : i ? 'step' : 'dash',
       attackTime: -1, attackHit: false, combo: 0, guard: false,
-      dashTime: 0, dashCool: 0, dashDir: 0, jumpHeld: false, dashHeld: false, attackHeld: false,
+      dashTime: 0, dashCool: 0, dashDir: 0,
       jumpBuffer: 0, dashBuffer: 0, attackBuffer: 0,
       stun: 0, flash: 0, walk: 0, speed: 0, motion: 0, landing: 0, brace: 0, aim: 0,
     };
@@ -147,138 +164,188 @@
     events.push({ type: 'round', player: win });
   }
 
-  function beginAttack(p, target, i, events) {
-    p.airborneStrike = !p.special && (p.y<GROUND-1 || p.vy<0);
-    p.attackTime = 0;
-    p.follow=0;
-    p.attackHit = false;
-    p.aim = p.airborneStrike ? clamp((target.y-p.y+15)/75,-1,1) : clamp((target.y-p.y)/80,-1,1);
-    p.combo++;
-    events.push({ type: 'swing', player: i });
+  // Frame data uses 60 Hz designer units. Motion and contacts run at 120 Hz.
+  const F=1/60;
+  const profiles=[
+    {stride:1.05, power:0, reach:0, advance:20, tempo:0},
+    {stride:1, power:-1, reach:7, advance:12, tempo:0},
+    {stride:1.11, power:-1, reach:-4, advance:22, tempo:-1},
+    {stride:.91, power:2, reach:-2, advance:11, tempo:1}
+  ];
+  // startup, active, recovery, block advantage, hit stun, damage, guard damage, range
+  const normals={
+    light:[5,3,9,-2,13,6,10,.82],
+    medium:[8,4,15,-5,22,10,19,.96],
+    heavy:[15,5,24,-12,22,16,34,1.06],
+    charge:[30,6,25,3,27,20,58,1.09],
+    grab:[7,3,25,0,0,15,0,0]
+  };
+  const moveTable=profiles.map(profile=>Object.fromEntries(Object.entries(weapons).map(([weapon,w])=>{
+    const mod=weapon==='staff'?1:weapon==='twin'?-1:0;
+    return [weapon,Object.fromEntries(Object.entries(normals).map(([type,row])=>{
+      const [start,active,rec,plus,hit,damage,pressure,reach]=row;
+      const slow=type==='grab'||type==='charge'?0:mod+profile.tempo;
+      return [type,{windup:(start+slow)*F,active:active*F,recovery:(rec+slow)*F,
+        block:(active+rec+slow+plus)*F,stun:hit*F,pressure,
+        damage:damage+profile.power+(type==='grab'?0:mod),
+        reach:type==='grab'?56:Math.round(w.reach*reach)+profile.reach}];
+    }))];
+  })));
+  const normal=(p,kind=p.kind)=>moveTable[p.charId][p.weapon][kind] || moveTable[p.charId][p.weapon].light;
+  const currentMove=p=>p.special?artFor(p):normal(p);
+  const isHeavy=p=>p.kind==='heavy'||p.kind==='charge';
+  const invulnerable=p=>p.down>0 || p.safe>0 || p.grabbed>0 ||
+    p.dashTime>skills[p.skill].duration-skills[p.skill].evade;
+  function stop(p) {
+    p.attackTime=-1;p.attackHit=false;p.special=false;p.ex=false;p.chain=0;
+    p.follow=0;p.airborneStrike=false;p.kind='light';
   }
-
+  function cue(p,label,duration=.51){p.call=label;p.callTime=duration;}
+  function beginAttack(p,target,i,events,kind,chain=0) {
+    p.safe=0;p.kind=kind;p.chain=chain;p.special=kind==='art';
+    p.airborneStrike=!p.special && (p.y<GROUND-1 || p.vy<0);
+    p.attackTime=0;p.follow=0;p.attackHit=false;p.strikeIndex=0;
+    p.aim=clamp((target.y-p.y+(p.airborneStrike?15:0))/85,-1,1);
+    p.combo++;p.brace=0;p.parryWindow=0;p.guardBuffer=0;
+    p.attackBuffer=0;p.artBuffer=0;p.counter=0;
+    if(p.special) {
+      p.reverse=p.queueReverse;p.shifted=false;p.riposte=false;p.originX=p.x;
+      p.ex=p.queueEX && p.energy>=100;
+      if(p.ex)p.energy=0;
+      p.artCool=2.6;
+      if(p.ex && p.charId===0)p.safe=.115;
+      if(p.ex && p.charId===2)p.dashCool=0;
+      if(p.ex && p.charId===3)p.poise=Math.min(100,p.poise+45);
+    }
+    const sound=p.special?(p.ex?'super':['flare','tide','bolt','bell'][p.charId]):isHeavy(p)?'wind':'swing';
+    events.push({type:sound,player:i});
+    if(p.airborneStrike && p.vy>0)p.vy=Math.max(300,p.vy);
+  }
+  const buttons=['attack','medium','heavy','grab','special','jump','dash','guard'];
   function bufferPresses(p,input,dt) {
-    if(input.special && !p.artHeld) {
-      const direction=input.artDir ?? (Number(!!input.right)-Number(!!input.left));
-      p.queueReverse=direction===-p.facing;
-    }
-    p.guardBuffer=input.guard && !p.guardHeld ? .09 : Math.max(0,p.guardBuffer-dt);
-    p.guardHeld=!!input.guard;
-    p.artBuffer = input.special && !p.artHeld ? .18 : Math.max(0,p.artBuffer-dt);
-    p.artHeld = !!input.special;
-    p.jumpBuffer = input.jump && !p.jumpHeld ? .14 : Math.max(0, (p.jumpBuffer || 0) - dt);
-    p.dashBuffer = input.dash && !p.dashHeld ? .125 : Math.max(0, (p.dashBuffer || 0) - dt);
-    p.attackBuffer = input.attack && !p.attackHeld ? .15 : Math.max(0, (p.attackBuffer || 0) - dt);
-    p.jumpHeld = !!input.jump;
-    p.dashHeld = !!input.dash;
-    p.attackHeld = !!input.attack;
-  }
-
-  function moveFighter(p, target, input, dt, i, events) {
-    let art = artFor(p);
-    const w = p.special ? art : weapons[p.weapon];
-    const movementSkill = skills[p.skill] || skills.dash;
-    const direction = Number(!!input.right) - Number(!!input.left);
-    const ground = p.y >= GROUND - .01;
-    bufferPresses(p,input,dt);
-    p.dashCool = Math.max(0, p.dashCool - dt);
-    p.stun = Math.max(0, p.stun - dt);
-    p.flash = Math.max(0, p.flash - dt);
-    p.dashTime = Math.max(0, p.dashTime - dt);
-    p.artCool = Math.max(0,p.artCool-dt);
-    p.parryCool = Math.max(0,p.parryCool-dt);
-    p.follow = Math.max(0,p.follow-dt);
-    p.counter = Math.max(0,p.counter-dt);
-    p.streak = Math.max(0,p.streak-dt);
-    if (!p.streak) p.hits=0;
-    const cancel = !p.special && p.attackHit && p.follow>0 && p.attackTime >= w.windup+w.active;
-    const evadeCancel = cancel && p.dashBuffer>0 && !p.dashCool;
-    const guardCancel = !p.special && p.attackTime>=w.windup+w.active+w.recovery*.68 && input.guard;
-    const nextStrike = cancel && p.chain<2 && p.attackBuffer>0;
-    const cancelArt = cancel && p.artBuffer>0 && !p.artCool;
-    if (nextStrike || cancelArt || evadeCancel || guardCancel || p.attackTime >= w.windup+w.active+w.recovery) {
-      p.attackTime=-1;
-      p.special=false;
-      p.ex=false;
-      p.chain=nextStrike && !evadeCancel && !cancelArt ? p.chain+1 : 0;
-    }
-    const free = p.stun === 0 && p.dashTime === 0 && p.attackTime < 0;
-    if (free && Math.abs(target.x - p.x) > 2) p.facing = target.x > p.x ? 1 : -1;
-    const dash = p.dashBuffer > 0 && p.dashCool === 0;
-    const jump = p.jumpBuffer > 0 && ground;
-    const riposteInput = p.counter>0 && (p.attackBuffer>0 || p.artBuffer>0);
-    if(riposteInput) p.guardBuffer=0;
-    p.guard = free && ground && (input.guard || p.guardBuffer>0) && !jump && !dash && !riposteInput;
-    p.guardTime = p.guard ? p.guardTime+dt : 0;
-    const braceTarget = p.guard ? 1 : 0;
-    p.brace = mix(p.brace || 0,braceTarget,1-Math.exp(-dt*(p.guard ? 36 : 24)));
-    if (free && !p.guard) {
-      if (p.artBuffer>0 && !p.artCool) {
-        p.artBuffer=0; p.attackBuffer=0;
-        p.reverse=p.queueReverse;
-        p.shifted=false; p.riposte=false; p.originX=p.x;
-        art=artFor(p);
-        p.special=true; p.ex=p.energy>=100;
-        if(p.ex) p.energy=0;
-        p.artCool=2.6; p.strikeIndex=0;
-        beginAttack(p,target,i,events);
-        const cue=['flare','tide','bolt','bell'][p.charId];
-        events.push({type:p.ex?'super':cue,player:i});
-      } else if (dash) {
-        p.chain=0;
-        p.dashBuffer = 0;
-        p.dashTime = movementSkill.duration;
-        p.dashCool = movementSkill.cooldown;
-        p.dashDir = direction || p.facing;
-        events.push({ type: 'dash', player: i });
-      } else {
-        if (jump) { p.vy = -545; p.jumpBuffer = 0; }
-        if (input.attack || p.attackBuffer > 0) {
-          p.attackBuffer = 0;
-          beginAttack(p, target, i, events);
-          if(p.airborneStrike && p.vy>0) p.vy=Math.max(300,p.vy);
-          if(p.chain && Math.abs(target.x-p.x)>55)p.vx=p.facing*135;
-        }
+    const held=p.held;
+    const pressed=a=>input[a] && !held[a];
+    for(const timer of ['attackBuffer','artBuffer','jumpBuffer','dashBuffer','guardBuffer','parryWindow','techBuffer'])
+      p[timer]=Math.max(0,p[timer]-dt);
+    if(pressed('guard')){
+      p.guardBuffer=.09;
+      if(!p.parryCool && !p.blockTime && !p.stun && !p.down && !p.falling && !p.grabbed && p.y>=GROUND && p.attackTime<0 && !p.dashTime){
+        p.parryWindow=5*F;p.parryCool=.39;
       }
     }
-    const mobility = p.stun > 0 ? 0 : p.guard ? .19 : p.attackTime >= 0 ? .39 : 1;
-    p.speed = p.dashTime > 0 ? p.dashDir * movementSkill.speed : direction * SPEED * mobility;
-    if (p.special) {
-      if(p.reverse && !p.shifted && p.attackTime>=art.windup*.6) {
+    if(pressed('special')){
+      const dir=input.artDir ?? (Number(!!input.right)-Number(!!input.left));
+      p.queueReverse=dir===-p.facing;p.queueEX=!!input.guard;p.artBuffer=.15;
+    }
+    if(pressed('jump'))p.jumpBuffer=.14;
+    if(pressed('dash'))p.dashBuffer=.12;
+    const grab=pressed('grab') || (pressed('attack') && input.guard && !p.counter && !p.blockTime);
+    if(grab || pressed('attack') || pressed('medium') || pressed('heavy')){
+      p.queued=grab?'grab':pressed('heavy')?'heavy':pressed('medium')?'medium':'light';
+      p.attackBuffer=.145;
+      if(grab)p.techBuffer=.13;
+    }
+    for(const a of buttons)held[a]=!!input[a];
+  }
+  function moveFighter(p,target,input,dt,i,events) {
+    const direction=Number(!!input.right)-Number(!!input.left);
+    const ground=p.y>=GROUND-.01, profile=profiles[p.charId];
+    bufferPresses(p,input,dt);
+    for(const timer of ['dashCool','stun','flash','dashTime','artCool','parryCool','follow','counter','streak',
+      'blockTime','guardDelay','safe','callTime','landing','throwPose','wall','reel'])
+      p[timer]=Math.max(0,p[timer]-dt);
+    if(!p.streak)p.hits=0;
+    if(!p.guardDelay && !p.guard && !p.blockTime)p.poise=Math.min(100,p.poise+dt*23);
+    if(p.grabbed>0) {p.speed=0;p.motion=0;return;}
+    if(p.down>0){
+      p.down=Math.max(0,p.down-dt);
+      if(p.down<.51 && p.down>.18 && (p.dashBuffer || p.jumpBuffer)){
+        p.down=.18;p.dashBuffer=p.jumpBuffer=0;p.vx=(direction||-p.facing)*405;cue(p,'受身');
+      }
+      if(!p.down){p.safe=5*F;p.poise=Math.max(p.poise,32);p.juggle=0;}
+    }
+    if(!p.down && !p.stun && ground){p.juggle=0;p.falling=false;p.bounced=false;}
+    if(p.attackTime>=0){
+      const w=currentMove(p);
+      const cancel=!p.special && p.attackHit && p.follow>0 && p.attackTime>=w.windup+w.active-1e-6;
+      const next=p.kind==='light'?'medium':p.kind==='medium'?'heavy':'';
+      if(cancel && p.artBuffer && !p.artCool)beginAttack(p,target,i,events,'art');
+      else if(cancel && p.dashBuffer && !p.dashCool)stop(p);
+      else if(cancel && next && p.attackBuffer && (p.queued==='light'||p.queued===next)){
+        beginAttack(p,target,i,events,next,p.chain+1);
+      }else if(p.attackTime>=w.windup+w.active+w.recovery-1e-6)stop(p);
+    }
+    const free=!p.down && !p.falling && !p.stun && !p.blockTime && !p.dashTime && p.attackTime<0;
+    if(free && Math.abs(target.x-p.x)>2)p.facing=target.x>p.x?1:-1;
+    const dash=p.dashBuffer>0 && !p.dashCool;
+    const jump=p.jumpBuffer>0 && ground;
+    const command=p.artBuffer && !p.artCool || p.attackBuffer && (p.queued==='grab'||p.counter);
+    p.guard=!!(p.blockTime || free && ground && (input.guard||p.guardBuffer) && !jump && !dash && !command);
+    p.brace=mix(p.brace,p.guard?1:0,1-Math.exp(-dt*(p.guard?38:26)));
+    if(free && !p.guard){
+      if(p.artBuffer && !p.artCool)beginAttack(p,target,i,events,'art');
+      else if(dash){
+        const skill=skills[p.skill];
+        p.dashBuffer=0;p.dashTime=skill.duration;p.dashCool=skill.cooldown;
+        p.dashDir=direction||p.facing;p.parryWindow=0;
+        events.push({type:'dash',player:i});
+      }else{
+        if(jump){p.vy=-545;p.jumpBuffer=0;p.parryWindow=0;}
+        if(p.attackBuffer && (p.queued!=='grab'||ground&&!jump))beginAttack(p,target,i,events,p.queued);
+      }
+    }
+    p.speed=p.down||p.falling||p.stun||p.blockTime||p.throwPose?0:p.dashTime?p.dashDir*skills[p.skill].speed:
+      direction*SPEED*profile.stride*(p.guard ? .19:p.attackTime>=0?0:1);
+    if(p.attackTime>=0 && !p.special){
+      const w=normal(p);
+      if(p.kind==='heavy' && !p.chain && input.heavy && !p.airborneStrike &&
+        p.attackTime+dt>=w.windup*.75-1e-6 && p.attackTime<w.windup*.75-1e-6){
+        p.kind='charge';events.push({type:'charge',player:i});
+      }
+      if(p.airborneStrike)p.speed=p.vy>0?p.facing*175:direction*145;
+      else if(p.kind!=='grab' && p.attackTime<w.windup && Math.abs(target.x-p.x)>52){
+        const step=p.chain?profile.advance+10:p.kind==='light'?4:isHeavy(p)?profile.advance:9;
+        p.speed=p.facing*step/w.windup;
+      }
+    }
+    if(p.special){
+      const art=artFor(p);
+      if(p.reverse && !p.shifted && p.attackTime>=art.windup*.6){
         p.shifted=true;
         if(p.charId===0 && ground)p.vy=-440;
         if(p.charId===1)p.vx=-p.facing*800;
         if(p.charId===2){
           const behind=target.x+p.facing*64;
           const canCross=Math.abs(target.x-p.x)<=210 && behind>=27 && behind<=973;
-          p.x=canCross ? behind : clamp(p.x+p.facing*Math.min(155,Math.max(0,Math.abs(target.x-p.x)-48)),27,973);
+          p.x=canCross?behind:clamp(p.x+p.facing*Math.min(155,Math.max(0,Math.abs(target.x-p.x)-48)),27,973);
           p.facing=target.x>p.x?1:-1;
         }
       }
-      const rush = p.attackTime>=art.windup*.55 && p.attackTime<art.windup+art.active;
-      p.speed = rush && Math.abs(target.x-p.x)>48 ? p.facing*art.speed : 0;
+      const rush=p.attackTime>=art.windup*.55 && p.attackTime<art.windup+art.active;
+      p.speed=rush && Math.abs(target.x-p.x)>48?p.facing*art.speed:0;
     }
-    if(!p.special && p.airborneStrike && p.attackTime>=0 && p.vy>0) {
-      p.speed=p.facing*175;
+    p.motion=mix(p.motion,clamp(p.speed*p.facing/SPEED,-1,1),1-Math.exp(-dt*22));
+    p.walk+=dt*p.speed*.053*p.facing;
+    p.vx*=Math.exp(-dt*(p.falling?4:10));
+    p.x=clamp(p.x+(p.speed+p.vx)*dt,27,973);
+    if(p.falling && !p.bounced && !ground && (p.x<=27||p.x>=973) && Math.abs(p.vx)>125){
+      p.vx=p.x<=27?300:-300;p.vy=-155;p.bounced=true;p.wall=.18;
+      p.stun=Math.max(p.stun,.23);events.push({type:'slam',player:i});
     }
-    p.motion = mix(p.motion || 0,clamp(p.speed*p.facing/SPEED,-1,1),1-Math.exp(-dt*22));
-    p.landing = Math.max(0,(p.landing || 0)-dt);
-    p.walk += dt * p.speed * .053 * p.facing;
-    p.vx *= Math.exp(-dt * 10);
-    p.x = clamp(p.x + (p.speed + p.vx) * dt, 27, 973);
-    p.vy += 1450 * dt;
-    p.y = Math.min(GROUND, p.y + p.vy * dt);
-    if (p.y >= GROUND) {
-      if (!ground && p.vy>125) {
-        p.landing = .17;
-        if(p.airborneStrike && p.attackHit && !p.special) p.attackTime=-1;
+    p.vy+=1450*dt;p.y=Math.min(GROUND,p.y+p.vy*dt);
+    if(p.y>=GROUND){
+      if(!ground && p.vy>125){
+        p.landing=.17;
+        if(p.falling) {
+          p.falling=false;p.down=.58;p.stun=0;p.vx*=.4;stop(p);
+          events.push({type:'slam',player:i});
+        } else if(p.airborneStrike && p.attackHit && !p.special)stop(p);
         p.airborneStrike=false;
       }
-      p.vy = 0;
+      p.vy=0;
     }
-    if (p.attackTime >= 0) p.attackTime += dt;
+    if(p.attackTime>=0)p.attackTime+=dt;
   }
-
   function separate(a, b) {
     if (Math.abs(b.y - a.y) > 80) return;
     const dx = b.x - a.x;
@@ -290,88 +357,151 @@
     a.x = b.x - sign * 34;
   }
 
-  function contact(p, target) {
-    const w = weapons[p.weapon];
-    const move = skills[target.skill] || skills.dash;
-    const toTarget = (target.x - p.x) * p.facing;
-    if (p.special) {
-      const art=artFor(p);
-      if(p.reverse && p.charId===3 && !p.riposte)return null;
-      const elapsed=p.attackTime-art.windup;
-      if(elapsed<0 || elapsed>art.active || p.charId===1 || toTarget < -10 ||
-        toTarget>art.reach || Math.abs(p.y-target.y)>95 || target.dashTime>move.duration-move.evade) return null;
-      const index=p.charId===2 && !p.reverse ? Math.min(2,Math.floor(elapsed/.10)) : 0;
+  function contact(p,target) {
+    if(p.attackTime<0 || p.throwPose || invulnerable(target) || p.grabbed || target.juggle>=2 && target.falling)return null;
+    const w=currentMove(p),t=p.attackTime-w.windup;
+    const dx=(target.x-p.x)*p.facing;
+    if(t< -1e-6 || t>=w.active-1e-6 || dx<0 || dx>w.reach)return null;
+    if(p.kind==='grab'){
+      if(target.y<GROUND-.01 || target.vy<0 || target.stun || target.blockTime || target.falling)return null;
+      return {grab:true};
+    }
+    if(p.special){
+      if(p.charId===1 || p.reverse && p.charId===3 && !p.riposte)return null;
+      const upper=p.reverse && p.charId===0;
+      if(Math.abs(p.y-target.y)>(upper?150:90))return null;
+      const index=p.charId===2 && !p.reverse?Math.min(2,Math.floor((t+1e-6)/.10)):0;
       if(index<p.strikeIndex)return null;
       p.strikeIndex=index+1;
       return {x:target.x,y:target.y-68,art:true,ex:p.ex,reverse:p.reverse};
     }
-    if (p.attackHit || p.attackTime<w.windup || p.attackTime>w.windup+w.active
-      || toTarget < -12 || toTarget>w.reach || Math.abs(p.y-target.y)>80
-      || target.dashTime>move.duration-move.evade) return null;
-    const frames = strokes[p.weapon][p.combo%2 ? 0 : 1];
-    const pose = activePose(p,frames,(p.attackTime-w.windup)/w.active);
-    const localX = clamp((toTarget-6)/FIGHTER_SCALE,pose.grip[0],w.reach/FIGHTER_SCALE);
-    const y = p.y + (pose.grip[1]+(localX-pose.grip[0])*Math.tan(pose.angle))*FIGHTER_SCALE;
-    if(y < target.y-140 || y > target.y+3) return null;
-    return {x:target.x-p.facing*6, y:clamp(y,target.y-116,target.y-8)};
+    if(p.attackHit || Math.abs(p.y-target.y)>88)return null;
+    const frames=strokes[p.weapon][p.combo%2?0:1];
+    const pose=activePose(p,frames,t/w.active);
+    const localX=clamp((dx-6)/FIGHTER_SCALE,pose.grip[0],w.reach/FIGHTER_SCALE);
+    const y=p.y+(pose.grip[1]+(localX-pose.grip[0])*Math.tan(pose.angle))*FIGHTER_SCALE;
+    if(y<target.y-140 || y>target.y+3)return null;
+    return {x:target.x-p.facing*6,y:clamp(y,target.y-116,target.y-8)};
   }
-
-  function impact(s, i, blocked, at, events) {
-    const p = s.players[i], target = s.players[1 - i];
-    const w = weapons[p.weapon];
-    if(!at.wave) {p.attackHit=true; p.follow=0;}
-    const art=(at.reverse ? reverseArts : arts)[p.charId];
-    const stance = target.special && target.reverse && target.charId===3 &&
-      !target.riposte && target.attackTime>=.04 && target.attackTime<reverseArts[3].windup;
-    if(stance) {
-      target.riposte=true;
-      target.attackTime=reverseArts[3].windup-.052;
-      target.facing=p.x>target.x?1:-1;
-      target.counter=.45;
-      target.energy=Math.min(100,target.energy+16);
-      s.freeze=.075;
-      s.effects.push({type:'parry',x:at.x,y:at.y,facing:target.facing,age:0,big:true,player:1-i,charId:3,seed:4});
-      events.push({type:'parry',player:1-i});
-      if(!at.wave){p.attackTime=-1;p.special=false;p.ex=false;p.stun=.20;p.chain=0;}
-      return;
+  function spark(s,i,type,x,y,big,events){
+    const p=s.players[i];
+    s.effects.push({type,x,y,big,facing:p.facing,age:0,player:i,charId:p.charId,seed:p.combo%13});
+    events.push({type,player:i});
+  }
+  function breakGrab(s,i,events){
+    for(const p of s.players){
+      stop(p);p.y=GROUND;p.vy=0;p.guard=false;p.brace=0;p.vx=-p.facing*345;p.stun=.15;p.safe=.15;
+      p.grabbed=p.throwPose=p.attackBuffer=p.techBuffer=p.guardBuffer=p.artBuffer=p.parryWindow=0;
     }
-    const parry=blocked && target.guardTime<=.085 && !target.parryCool;
-    if (parry) {
-      target.counter=.52;
-      target.parryCool=.65;
-      target.energy=Math.min(100,target.energy+24);
-      if(!at.wave){p.chain=0;p.stun=.33;p.attackTime=-1;p.special=false;p.ex=false;p.vx=-p.facing*190;}
-    } else if(at.art && p.charId===3) blocked=false;
-    const type = parry?'parry':blocked?'block':'hit';
-    const finisher=!at.art && p.chain===2;
-    const power=at.art ? Math.round(art.damage*(at.ex?1.65:1)) : w.damage+(finisher?3:0);
-    const chip=at.art ? 3 : p.weapon==='staff' ? 2 : 1;
-    const damage=parry ? 0 : blocked ? chip : power;
-    target.hp=Math.max(0,target.hp-damage);
-    target.flash = blocked ? .07 : .16;
-    const facing=at.facing??p.facing;
-    target.vx=facing*(blocked?60:at.art?(p.charId===2?72:355):p.weapon==='staff'?230:145);
-    if(!blocked) {
-      target.stun = at.art ? .26 : p.weapon==='staff' ? .25 : .17;
-      target.attackTime=-1; target.special=false; target.ex=false; target.chain=0;
-      target.guard=false; target.hits=0; target.streak=0;
-      if(at.art)target.vy=-art.lift;
-      if(finisher) {target.vy=-260;target.vx=facing*365;target.stun=.29;}
-      if(p.airborneStrike && !at.art)p.vy=385;
-      p.follow=at.art ? 0 : .27;
-      p.hits++;p.streak=.74;
+    cue(s.players[i],'拆投');
+    spark(s,i,'parry',(s.players[0].x+s.players[1].x)/2,GROUND-68,true,events);
+    s.freeze=.055;
+  }
+  function grapple(s,i,dt,events){
+    const a=s.players[i],b=s.players[1-i];
+    if(b.techBuffer && b.grabbed>.09){breakGrab(s,1-i,events);return;}
+    b.grabbed=Math.max(0,b.grabbed-dt);
+    const k=1-b.grabbed/.25;
+    b.x=clamp(a.x+a.facing*(43-10*Math.sin(k*Math.PI)),27,973);
+    b.y=GROUND-Math.sin(Math.PI*k*.76)*36;
+    if(!b.grabbed){
+      b.hp=Math.max(0,b.hp-normal(a,'grab').damage);
+      b.stun=.43;b.vx=a.facing*585;b.vy=-210;b.falling=true;b.juggle=2;
+      b.flash=.16;b.reaction='launch';b.reel=.38;
+      a.energy=Math.min(100,a.energy+16);a.throwPose=.16;
+      spark(s,i,'slam',b.x,b.y-43,true,events);s.freeze=.064;
+    }
+  }
+  // Snapshot both strikes before resolving a trade. A hit cannot change its opponent's move data.
+  function resolve(s,contacts,events){
+    const [a,b]=s.players;
+    if(!contacts[0] && !contacts[1])return;
+    if(contacts[0]?.grab && contacts[1]?.grab){breakGrab(s,0,events);return;}
+    if(contacts[0] && contacts[1]){
+      if(contacts[0].grab)contacts[0]=null;
+      else if(contacts[1].grab)contacts[1]=null;
+    }
+    const before=[{...a},{...b}];
+    contacts.forEach((at,i)=>{
+      if(!at)return;
+      const p=s.players[i],target=s.players[1-i],src=before[i],victim=before[1-i];
+      const trade=!!contacts[1-i];
+      if(at.grab){
+        if(target.techBuffer){breakGrab(s,1-i,events);return;}
+        stop(p);stop(target);
+        target.guard=false;target.parryWindow=target.dashTime=target.brace=target.attackBuffer=0;
+        target.grabbed=.25;target.facing=-p.facing;target.vx=target.vy=0;
+        p.throwPose=.41;p.stun=.41;p.vx=0;cue(p,'投技',.4);
+        return;
+      }
+      const w=at.art?(at.reverse?reverseArts:arts)[src.charId]:normal(src);
+      const facing=at.facing??src.facing;
+      if(!at.wave && !trade){p.attackHit=true;p.follow=0;}
+      const stance=victim.special && victim.reverse && victim.charId===3 && !victim.riposte &&
+        victim.attackTime>=.04 && victim.attackTime<reverseArts[3].windup;
+      let blocked=victim.guard && victim.facing===-facing;
+      if(stance || blocked && victim.parryWindow>0){
+        target.parryWindow=0;target.counter=.44;target.energy=Math.min(100,target.energy+20);
+        target.poise=Math.min(100,target.poise+18);
+        if(stance){
+          target.riposte=true;target.attackTime=reverseArts[3].windup-.052;
+          target.facing=src.x>target.x?1:-1;
+        }
+        if(!at.wave){stop(p);p.stun=.32;p.vx=-src.facing*135;p.reaction='parried';p.reel=.27;}
+        cue(target,stance?'金钟反击':'精准格挡');
+        spark(s,1-i,'parry',at.x,at.y,true,events);s.freeze=.079;
+        return;
+      }
+      if(blocked){
+        const loss=at.art?(src.charId===3?100:src.charId===2?10:27):w.pressure;
+        target.poise=Math.max(0,target.poise-loss);target.guardDelay=1.15;
+        if(target.poise>0){
+          if(at.art)target.hp=Math.max(1,target.hp-(at.ex?3:1));
+          target.blockTime=at.art? .185:w.block;target.flash=.085;
+          target.vx=facing*(at.art?154:84);
+          if(!at.wave)p.vx=-facing*(isHeavy(src)?90:45);
+          const opening=w.active+w.recovery-target.blockTime;
+          if(!at.wave && opening>=normal(target,'light').windup && Math.abs(target.x-p.x)<normal(target,'medium').reach)
+            cue(target,'反击机会',target.blockTime+.15);
+          s.freeze=Math.max(s.freeze,.04);
+          spark(s,i,'block',at.x,at.y,false,events);return;
+        }
+        stop(target);target.guard=false;target.blockTime=0;target.stun=.64;
+        target.reaction='break';target.reel=.64;target.vx=facing*144;target.flash=.17;
+        target.poise=36;target.guardDelay=1.6;
+        cue(target,'破防',.64);s.freeze=.089;
+        spark(s,i,'crush',at.x,at.y,true,events);return;
+      }
+      const punished=victim.attackTime>=0 && victim.attackTime>=currentMove(victim).windup+currentMove(victim).active;
+      const counter=victim.attackTime>=0 && victim.attackTime<currentMove(victim).windup;
+      const combo=victim.stun>0 || victim.falling ? src.hits+1 : 1;
+      const launch=at.art?w.lift>=240:isHeavy(src);
+      const damage=Math.round(w.damage*(at.ex?1.65:1)*(punished?1.22:counter?1.12:1)*Math.max(.44,1-.15*(combo-1)));
+      target.hp=Math.max(0,target.hp-damage);
+      target.flash=.15;target.stun=(at.art? .26:w.stun)+(counter||punished? .043:0);
+      stop(target);target.dashTime=target.blockTime=target.parryWindow=0;
+      target.guard=false;target.hits=0;target.streak=0;target.counter=0;
+      target.callTime=0;target.brace=0;target.throwPose=0;
+      target.vx=facing*(launch?335:at.art?(src.charId===2?72:236):src.kind==='light'?80:121);
+      if(victim.falling || victim.y<GROUND-1)target.juggle++;
+      if(launch || victim.falling || victim.y<GROUND-1){
+        target.falling=true;target.vy=-Math.max(155,(at.art?w.lift:launch?330:185)-target.juggle*52);
+        target.stun=Math.max(target.stun,.44);
+      }else if(at.art)target.vy=-w.lift;
+      target.reel=target.stun;
+      target.reaction=target.falling?'launch':at.y<victim.y-74?'head':'body';
+      if(!trade){
+        if(src.airborneStrike && !at.art)p.vy=385;
+        if(!at.art)p.follow=.25;
+        p.hits=combo;p.streak=.66;
+        if(punished||counter)cue(p,punished?'确反':'截击',.42);
+      }
       if(!at.ex)p.energy=Math.min(100,p.energy+Math.min(30,damage*2));
       target.energy=Math.min(100,target.energy+Math.ceil(damage*1.4));
-    }
-    const hitStop = at.ex ? .089 : at.art ? .052 : .035;
-    s.freeze=Math.max(s.freeze,parry ? .085 : blocked ? .017 : hitStop);
-    s.effects.push({
-      type, x: at.x, y: at.y,
-      facing, big:!!at.art || finisher, age: 0, player: i, charId: p.charId, seed: p.combo % 13,
+      s.freeze=Math.max(s.freeze,at.ex? .09:launch? .068:at.art? .052:.038);
+      spark(s,i,launch?'slam':'hit',at.x,at.y,launch||at.art,events);
     });
-    events.push({ type, player: i });
   }
-
   function updateWaves(s,dt,events) {
     s.players.forEach((p,i)=>{
       if(p.special && p.charId===1 && !p.strikeIndex && p.attackTime>=artFor(p).windup) {
@@ -379,24 +509,26 @@
         s.waves.push({x:p.x+p.facing*25,y:p.reverse ? GROUND-23 : p.y-67,player:i,facing:p.facing,ex:p.ex,reverse:p.reverse});
       }
     });
+    const strikes=[null,null];
     s.waves=s.waves.filter(w=>{
       const speed=w.reverse ? 625 : 505;
       w.x+=dt*speed*(w.ex?1.32:1)*w.facing;
       const target=s.players[1-w.player];
-      const skill=skills[target.skill];
+
       if(Math.abs(target.x-w.x)<(w.ex?41:26) && w.y>target.y-132 && w.y<target.y+3 &&
-        target.dashTime<=skill.duration-skill.evade) {
-        impact(s,w.player,target.guard && target.facing===-w.facing,{...w,art:true,wave:true},events);
+        !invulnerable(target) && !(target.falling && target.juggle>=2) && !strikes[w.player]) {
+        strikes[w.player]={...w,art:true,wave:true};
         return false;
       }
       return w.x>=-45 && w.x<=1045;
     });
+    return strikes;
   }
 
   function tick(s, inputs, dt, events) {
     if(s.freeze>0) {
       s.freeze=Math.max(0,s.freeze-dt);
-      s.players.forEach((p,i)=>bufferPresses(p,inputs[i]||{},dt));
+      s.players.forEach((p,i)=>bufferPresses(p,inputs[i]||{},0));
       return;
     }
     for (const e of s.effects) e.age += dt;
@@ -424,21 +556,22 @@
         }
         else {
           s.phase = 'fight';
-          s.players.forEach(p => { p.jumpHeld=false; p.dashHeld=false; p.attackHeld=false; });
+          s.players.forEach(p=>{p.parryWindow=0;});
         }
       }
       return;
     }
     const [a, b] = s.players;
-    moveFighter(a, b, inputs[0] || {}, dt, 0, events);
-    moveFighter(b, a, inputs[1] || {}, dt, 1, events);
-    separate(a, b);
-    updateWaves(s,dt,events);
-    const hitA = contact(a, b), hitB = contact(b, a);
-    const blockedA = b.guard && b.facing === -a.facing;
-    const blockedB = a.guard && a.facing === -b.facing;
-    if (hitA) impact(s, 0, blockedA, hitA, events);
-    if (hitB) impact(s, 1, blockedB, hitB, events);
+    const startA={x:a.x,y:a.y},startB={x:b.x,y:b.y};
+    moveFighter(a,startB,inputs[0]||{},dt,0,events);
+    moveFighter(b,startA,inputs[1]||{},dt,1,events);
+    const grabbing=a.grabbed||b.grabbed;
+    if(grabbing)grapple(s,b.grabbed?0:1,dt,events);
+    else separate(a,b);
+    const strikes=grabbing?[null,null]:updateWaves(s,dt,events);
+    strikes[0] ||= contact(a,b);
+    strikes[1] ||= contact(b,a);
+    resolve(s,strikes,events);
     s.timeLeft = Math.max(0, s.timeLeft - dt);
     if (a.hp === 0 || b.hp === 0 || s.timeLeft === 0) finishRound(s, events);
   }
@@ -447,8 +580,14 @@
     const events = [];
     if (!Number.isFinite(dt) || dt <= 0) return events;
     const elapsed = Math.min(.25, dt);
-    const steps = Math.ceil(elapsed * 120);
-    for (let i = 0; i < steps; i++) tick(s, inputs, elapsed / steps, events);
+    s.clock=(s.clock||0)+elapsed;
+    if(s.clock<1/120-1e-9 && s.phase==='fight'){
+      s.players.forEach((p,i)=>bufferPresses(p,inputs[i]||{},0));
+    }
+    while(s.clock>=1/120-1e-9){
+      tick(s,inputs,1/120,events);
+      s.clock-=1/120;
+    }
     return events;
   }
 
@@ -726,7 +865,7 @@
   }
 
   function strokeTrail(ctx,p,t,rest,c) {
-    const w=weapons[p.weapon];
+    const w=normal(p);
     const start=w.windup*.6, end=w.windup+w.active+.07;
     if (t<start || t>end) return;
     const fade=clamp((end-t)/.07,0,1);
@@ -874,14 +1013,14 @@
     const land = fighting ? clamp((p.landing || 0)/.17,0,1) : 0;
     const sink = Math.sin(Math.PI*land)*8;
     const bob = ended ? 0 : breath*1.20 + Math.abs(Math.sin(p.walk*2))*stride*2.2;
-    const recoil = fighting && p.stun>0 ? clamp(p.stun/.14,0,1) : 0;
+    const recoil = fighting && p.reel>0 ? clamp(p.reel/.14,0,1) : 0;
     const guardHit = guard ? clamp(p.flash/.07,0,1) : 0;
     const dashLean = dashing ? p.dashDir*p.facing : 0;
     const rising = airborne ? clamp(-p.vy/500,-1,1) : 0;
     const twin = p.weapon==='twin', staff = p.weapon==='staff';
     const active = !attract && !losing && p.attackTime>=0;
     const rearStrike = active && !p.special && twin && p.combo%2===0;
-    const stance=[4,-5,7,-2][id];
+    const stance=[4,-5,7,-2][id]+Math.sin(time*2.55+i*2.6)*1.25;
     const idleLean = stance+5*motion + 15*dashLean - 18*recoil - brace*(3+3*guardHit);
     const idleDrop = [2,0,7,4][id]+sink + 8*brace + 10*Math.abs(dashLean) + recoil*2 + bob;
     const raised = (id===1 || id===3) && !staff;
@@ -892,7 +1031,7 @@
     const poseTime = active && !p.special ? impactPoseTime(p,impactFx) : 0;
     const pose = active && p.special ? artPose(p,rest) : active ? attackPose(p,poseTime,rest) : rest;
     if(active && !p.special) {
-      const w=weapons[p.weapon];
+      const w=normal(p);
       const drive=Math.sin(Math.PI*clamp(p.attackTime/(w.windup+w.active+.13),0,1));
       if(p.airborneStrike) {
         pose.lean+=drive*13;
@@ -903,13 +1042,25 @@
         pose.plant+=drive*8;
       }
     }
-    const lean = losing ? mix(-22,-10,settle) : pose.lean;
-    const drop = losing ? mix(0,28,settle) : pose.drop;
+    const hurt=fighting?clamp(p.reel/.16,0,1):0;
+    const folded=p.reaction==='body'||p.reaction==='break';
+    const caught=fighting && p.grabbed>0, throwing=fighting && p.throwPose>0;
+    const down=fighting?ease(clamp(p.down/.19,0,1)):0;
+    const drive=throwing?Math.sin(Math.PI*p.throwPose/.41):0;
+    const lean=losing?mix(-22,-10,settle):down?-44*down:caught?17:
+      pose.lean+drive*15+hurt*(folded?29:p.reaction==='launch'?-16:-10);
+    const drop=losing?mix(0,28,settle):down?40*down:
+      pose.drop+hurt*(p.reaction==='break'?30:folded?12:0)+drive*13;
     const load = pose.plant;
     const hip = [-1+lean*.30+strideX*2,-47+drop];
     const shoulder = [6+lean,-85+drop+Math.abs(lean)*.13];
     const neck = [shoulder[0]+.5,shoulder[1]-3];
     const head = [neck[0]+2-recoil*4+(losing?5:0),neck[1]-16+(losing?5:0)];
+    if(down){
+      shoulder.splice(0,2,...point(shoulder,[-37,-10],down));
+      neck.splice(0,2,...point(neck,[-41,-11],down));
+      head.splice(0,2,...point(head,[-57,-15],down));
+    }
     let backFoot = [-40-strideX*25-load*.38,-2-Math.max(0,-lift)*14];
     let frontFoot = [34+strideX*23+load,-2-Math.max(0,lift)*15];
     if(airborne) {
@@ -927,6 +1078,8 @@
       backFoot=point([-26,-19],[-41,-2],settle);
       frontFoot=point([39,-13],[29,-2],settle);
     }
+    if(down){backFoot=point(backFoot,[24,-3],down);frontFoot=point(frontFoot,[46,-4],down);}
+    if(fighting && p.falling){frontFoot=[45,-39];backFoot=[16,-14];}
     const backKnee = point(joint(hip,backFoot,33,33,-1),[-19,-4],losing ? settle : 0);
     const frontKnee = joint(hip,frontFoot,32,32,-1);
     let frontPalm=rearStrike ? point(leadRest.grip,[13+lean,-69+drop],Math.min(1,Math.abs(load)*.08)) : pose.grip;
@@ -946,6 +1099,14 @@
         frontPalm=point(frontPalm,[[32,-112],[44,-81],[34,-96],[5,-119]][id],victory);
         theta=mix(theta,[-1.12,-.18,-.82,-1.47][id],victory);
       }
+    }
+    if(throwing||caught){
+      frontPalm=[35+drive*7,-74-drive*18];backPalm=[34,-57-drive*23];theta=-1.85;
+    }else if(down){
+      frontPalm=point(frontPalm,[-29,-7],down);backPalm=point(backPalm,[-63,-4],down);theta=mix(theta,-.15,down);
+    }else if(hurt){
+      frontPalm=point(frontPalm,folded?[16,-48]:[-24,-53],hurt);
+      backPalm=point(backPalm,folded?[8,-62]:[-43,-67],hurt);theta=mix(theta,folded ? .3:-2.4,hurt);
     }
     if(staff) backPalm=[frontPalm[0]-Math.cos(theta)*27,frontPalm[1]-Math.sin(theta)*27];
     const foreElbow=joint(shoulder,frontPalm,23,24,1);
@@ -1047,7 +1208,7 @@
 
   function sparks(ctx, effect) {
     const k = effect.age / .31, c = characters[effect.charId] || colors[effect.player];
-    const blocked = effect.type !== 'hit';
+    const blocked = effect.type==='block'||effect.type==='parry';
     ctx.save();
     ctx.translate(effect.x, effect.y);
     const size=effect.big?1.65:1;
@@ -1131,5 +1292,5 @@
     ctx.restore();
   }
 
-  window.ArenaCombat = { create, step, draw, skeleton, weapons, skills, arts, reverseArts, drawPortrait };
+  window.ArenaCombat = { currentMove, normal, create, step, draw, skeleton, weapons, skills, arts, reverseArts, drawPortrait };
 })();
