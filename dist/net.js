@@ -184,6 +184,27 @@
     const peer = new Peer(isHost ? peerPrefix + code : undefined, { secure: true, debug: 0 });
     const s = session(code, isHost, cb);
     let active = null;
+    let realtime=null, fastReady=false;
+    // Negotiate an independent unordered stream. Room control, match boundaries
+    // and periodic keyframes always stay on the original reliable channel.
+    function openFast(connection){
+      if(!connection.peerConnection?.createDataChannel)return;
+      try{
+        const dc=connection.peerConnection.createDataChannel('arena-ticks',{
+          negotiated:true,id:42,ordered:false,maxRetransmits:0
+        });
+        realtime=dc;
+        dc.onopen=()=>{if(dc===realtime && active===connection)control(connection,'fast');};
+        dc.onclose=dc.onerror=()=>{if(realtime===dc){realtime=null;fastReady=false;}};
+        dc.onmessage=e=>{
+          if(active!==connection || realtime!==dc || typeof e.data!=='string' || e.data.length>32768)return;
+          let data;
+          try{data=JSON.parse(e.data);}catch{return;}
+          if(data?.type!==(isHost?'input':'frame'))return;
+          lastPacket=Date.now();s.receive(data);
+        };
+      }catch{realtime=null;}
+    }
     let channelTimeout;
     let heartbeat;
     let lastPacket = Date.now();
@@ -208,11 +229,12 @@
         connection.close();
         cb.onStatus?.("连接尝试超时，房间继续等待朋友加入");
       }, 22000);
-      connection.on("open", () => { if (!isHost) control(connection, "hello"); });
+      connection.on("open", () => { openFast(connection);if (!isHost) control(connection, "hello"); });
       connection.on("data", packet => {
         if (active !== connection || s.closed || packet?.arena !== 1) return;
         lastPacket = Date.now();
         if (packet.type === "full") return s.finish("这个房间已经有两位玩家");
+        if(packet.type==='fast'){fastReady=true;return;}
         if ((isHost && packet.type === "hello") || (!isHost && packet.type === "welcome")) {
           if (s.connected) return;
           if (isHost) control(connection, "welcome");
@@ -238,6 +260,13 @@
     }
     s.wire(data => {
       if (!active?.open) return false;
+      if(fastReady && realtime?.readyState==='open' &&
+         (data.type==='input' || data.type==='frame' && data.state.phase==='fight' && data.frameId%12!==0)){
+        try{
+          if(realtime.bufferedAmount<16384){realtime.send(JSON.stringify(data));return true;}
+          if(data.type==='frame' && !data.events.length)return true;
+        }catch{fastReady=false;}
+      }
       const queued=active.dataChannel?.bufferedAmount || 0;
       if (queued>512*1024) {
         s.finish("网络连接过慢，请重新加入");

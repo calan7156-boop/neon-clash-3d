@@ -146,6 +146,14 @@ body[data-arcade-page=menu] .ak-keytips kbd {background:#17171ab8;color:#ffe398;
 .two .art-meter i {margin-left:auto}
 .art-meter.full i {background:#ffe746;box-shadow:0 0 9px gold}
 .art-meter.full {color:#ffe746}
+.art-meter>div::after {content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,transparent 32.7%,#060713 32.7% 34%,transparent 34% 66%,#060713 66% 67.3%,transparent 67.3%)}
+#ak-level {border:1px solid #f5c84199;border-radius:4px;background:#15141e;color:#ffda61;font:800 13px var(--ui);height:28px;width:96px;padding:0 9px;cursor:pointer}
+#ak-lab:not([hidden]) {position:absolute;bottom:3%;left:50%;transform:translateX(-50%);display:flex;align-items:center;z-index:5;gap:6px;background:#090c1ee8;border:1px solid #97b7da66;border-radius:6px;padding:4px;color:white;white-space:nowrap;font:700 clamp(10px,1vw,14px) var(--ui);pointer-events:auto}
+#ak-lab span {min-width:10em;text-align:center;font-variant-numeric:tabular-nums}
+#ak-lab button {font:inherit;border:0;border-radius:3px;background:#2a334a;padding:.45em .8em;color:#e0f5ff;cursor:pointer;touch-action:manipulation}
+#ak-lab button:is(:hover,[aria-pressed=true]),#ak-lab #lab-dummy {color:#0a0b10;background:#ffce39}
+.tc-stick.is-low {box-shadow:inset 0 -6px 0 var(--tc-color)}
+.tc-stick.is-low .tc-up {transform:rotate(180deg);color:var(--tc-color)}
 .combo-count {position:absolute;left:4%;top:29%;font:italic 1000 clamp(20px,3.3vw,58px) var(--display);color:#ffde4c;text-shadow:-3px 3px #981e0a,1px 2px #06050b;z-index:2;pointer-events:none}
 .combo-count.p1 {left:auto;right:4%}
 .tc-actions {grid-template-areas:"jump special attack" "guard dash attack"}

@@ -47,7 +47,7 @@
       </section>
       <section class="ak-page ak-load" data-pane="loadout" aria-label="对战配置" hidden>
         <header class="ak-scene-title"><span class="ak-kicker">BATTLE SETUP</span><h2>对战配置</h2></header>
-        <div class="ak-kit-layout"><div id="ak-kits" class="ak-kits"></div><div class="ak-arena-pick"><div class="ak-field-head"><h3>选择竞技场</h3><small id="ak-stage-ownership"></small></div><div id="ak-stage-tiles"></div></div>
+        <div class="ak-kit-layout"><div id="ak-kits" class="ak-kits"></div><div class="ak-arena-pick"><div class="ak-field-head"><h3>选择竞技场</h3><small id="ak-stage-ownership"></small><select id="ak-level" aria-label="电脑难度和训练模式" hidden><option>入门</option><option selected>标准</option><option>困难</option><option>大师</option><option>训练</option></select></div><div id="ak-stage-tiles"></div></div>
           <div class="ak-go"><button class="ak-text-btn" data-back>‹ 重选斗士</button><button class="ak-confirm" id="ak-ready"></button></div>
         </div>
       </section>
@@ -143,7 +143,7 @@
     }
     const art=window.ArenaCombat.arts[selectedChar(seat)];
     const reverse=window.ArenaCombat.reverseArts[selectedChar(seat)];
-    $('art-note').textContent=art.name+'  /  后退＋必杀 · '+reverse.name;
+    $('art-note').textContent=['近战压制','远距牵制','高速绕背','重投破防'][selectedChar(seat)]+'  ·  '+art.name+' / '+reverse.name;
     $('art-note').title=art.description+' / '+reverse.description;
     primary($('ak-roster-next'),!isOnline()&&seat===0?(state.cpu?'选择电脑对手':'确认 P1 · 选择 P2'):'确认斗士');
   }
@@ -175,9 +175,11 @@
       kitKeys[0]=stamps;
     }
     $('ak-stage-ownership').textContent=isOnline()?'房主选图':'';
+    $('ak-level').hidden=!state.cpu;
+    $('ak-level').value=state.difficulty||'标准';
     const armed=state.role==='guest'?state.guestReady:state.hostArmed;
     const other=state.role==='guest'?state.hostArmed:state.guestReady;
-    primary($('ak-ready'),!isOnline()?'开始对战':armed?'已就绪 · 取消':other?'好友已就绪 · 准备开战':'准备就绪');
+    primary($('ak-ready'),!isOnline()?(state.cpu&&state.difficulty==='训练'?'进入训练':'开始对战'):armed?'已就绪 · 取消':other?'好友已就绪 · 准备开战':'准备就绪');
   }
 
   let resultMode='';
@@ -238,7 +240,7 @@
     $('ak-stage').dataset.page=which;body.dataset.arcadePage=which;
     for(const pane of shell.querySelectorAll('[data-pane]'))pane.hidden=pane.dataset.pane!==which;
     document.querySelector('.nav-current').innerHTML='<i></i>'+pageNames[which];
-    const modeStatus = state.cpu?'人机对战':isOnline() && state.ready?state.transport+' · P'+(ownSeat()+1)+(Number.isFinite(state.latency)?' · '+state.latency+' ms':''):'同屏对战';
+    const modeStatus = state.cpu?'人机 · '+state.difficulty:isOnline() && state.ready?state.transport+' · P'+(ownSeat()+1)+(Number.isFinite(state.latency)?' · '+state.latency+' ms'+(state.jitter>=12?' · 抖动 '+state.jitter+' ms':''):''):'同屏对战';
     $('ak-location').textContent=which==='fight'?stages[state.arena]+' · '+modeStatus:(which==='loadout'||which==='roster')?modeStatus:'';
     $('ak-back').hidden=true;
     $('ak-match-exit').hidden=which!=='fight';
@@ -270,6 +272,7 @@
     if(!game())$(online?'online':'local').click();
     setPage(online?(state.ready?'roster':'lobby'):'roster');
   }
+  $('ak-level').onchange=e=>{fx();apply('difficulty',e.target.value);};
   $('ak-cpu').onclick=()=>mode(false,true);
   $('ak-online').onclick=()=>mode(true);$('ak-local').onclick=()=>mode(false);
   $('ak-roster-next').onclick=()=>{fx();if(!isOnline()&&seat===0){seat=1;roster();}else setPage('loadout');};

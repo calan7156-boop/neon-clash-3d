@@ -101,6 +101,7 @@
       const node=panel.querySelector('[data-action="'+action+'"]');
       node?.classList.toggle('is-held',down);
       node?.setAttribute('aria-pressed',String(down));
+      if(action==='crouch')panel.querySelector('.tc-stick').classList.toggle('is-low',down);
       if(action==='jump')panel.querySelector('.tc-stick').classList.toggle('is-jumping',down);
       onInput(index,action,down);
     }
@@ -145,6 +146,7 @@
       const next=[];
       if(axis<-.11)next.push('left'); else if(axis>.11)next.push('right');
       if(contact.startY-e.clientY>Math.max(15,r.height*.25))next.push('jump');
+      else if(e.clientY-contact.startY>Math.max(13,r.height*.21))next.push('crouch');
       track.style.setProperty('--tc-shift',(axis*r.width*.23).toFixed(1)+'px');
       change(contact,next);
     }
@@ -201,7 +203,7 @@
       const move=makeControl('div','tc-move'),caption=makeControl('div','tc-caption');
       caption.append(makeControl('b','tc-seat','P'+(seat+1)),makeControl('span','tc-stick-name','移动'));
       const stick=makeControl('div','tc-stick');
-      stick.setAttribute('role','group');stick.setAttribute('aria-label','左右滑动移动，上划跳跃');
+      stick.setAttribute('role','group');stick.setAttribute('aria-label','左右滑动移动，上划跳跃，下划蹲伏');
       const l=button(seat,'left','tc-direction'),r=button(seat,'right','tc-direction');
       const lg=makeControl('span','tc-direction-glyph','◀'),rg=makeControl('span','tc-direction-glyph','▶');
       lg.setAttribute('aria-hidden','true');rg.setAttribute('aria-hidden','true');l.append(lg);r.append(rg);
@@ -228,10 +230,10 @@
         panels.forEach((panel,i)=>{
           const key=panel.querySelector('.tc-special'),p=fighters[i];
           if(!p)return;
-          const text=p.artCool>0?p.artCool.toFixed(1):p.energy>=100 && p.guard?'EX':'必杀';
+          const text=p.energy>=120&&p.crouch&&p.guard?'终结':p.artCool>0?p.artCool.toFixed(1):p.energy>=40 && p.guard?'EX':'必杀';
           const label=key.querySelector('.tc-key-label');
           if(label.textContent!==text)label.textContent=text;
-          key.classList.toggle('charged',p.energy>=100);
+          key.classList.toggle('charged',p.energy>=40);
         });
         if(deck.hidden||!fractions)return;
         dashKeys.forEach((node,i)=>{

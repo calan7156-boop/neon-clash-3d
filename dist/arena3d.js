@@ -291,7 +291,11 @@
       root.position.set(p.x,height+4,z);
       root.scale.set(p.facing*bones.weight,bones.weight,bones.weight);
       const point=(a,z)=>vector(a[0],-a[1],z);
-      const twist=clamp(bones.lean*.025,-.55,.6);
+      const swing=bones.active && !p.special ? combat.normal(p):null;
+      const coil=swing ? Math.sin(Math.PI*clamp(p.attackTime/swing.windup,0,1)) : 0;
+      const follow=swing ? Math.sin(Math.PI*clamp((p.attackTime-swing.windup)/(swing.active+swing.recovery),0,1)):0;
+      const torque=(p.kind==='light'?.32:1)*(follow*.45-coil*.48);
+      const twist=clamp(bones.lean*.025+torque,-.76,.92);
       const hip=point(bones.hip,0),top=point(bones.shoulder,0);
       const left=point(bones.shoulder,-9),right=point(bones.shoulder,9);
       right.x+=twist*9;left.x-=twist*9;
@@ -299,6 +303,7 @@
       chest.position.lerpVectors(top,hip,.24);
       chest.rotation.set(-.04,twist*.63+.23,Math.atan2(hip.x-top.x,top.y-hip.y));
       belt.position.copy(hip);belt.scale.set(11.4,8.4,12);
+      belt.rotation.y=torque*.58;
       if(cape.visible){
         cape.position.copy(top);cape.position.x-=18;cape.position.y-=16;
         cape.rotation.z=-.37-.08*Math.sin(time*4)-Math.abs(p.motion)*.38;
@@ -339,12 +344,15 @@
       }
       const guarding=bones.brace>.1 || (p.special && p.reverse && id===3 && !p.riposte);
       shield.visible=guardRing.visible=guarding;
+      shield.position.y=guardRing.position.y=65-p.duck*28;
+      shield.scale.y=57-18*p.duck;guardRing.scale.y=44-13*p.duck;
+      shield.position.x=-5-bones.guardHit*7;guardRing.position.x=42-bones.guardHit*7;
       shield.material.opacity=p.flash>.01 ? .62 : .22;
-      aura.material.opacity=p.flash>0 ? .79 : burst ? .47 : p.energy===100 ? .32 : .06;
+      aura.material.opacity=p.superArt?.98:p.flash>0 ? .79 : burst ? .47 : p.energy===120 ? .32 : .06;
       spot.position.set(p.x,.38,z);spot.scale.set(145,86,1);
       spot.material.opacity=(burst ? .49 : .14)*clamp(1-height/180,.2,1);
       shade.position.set(p.x,.55,z);shade.scale.set(149-height*.36,60,1);
-      labelAnchor.set(p.x,height+(p.down?75:164),z);
+      labelAnchor.set(p.x,height+(p.down?75:164-26*p.duck),z);
       const landing=clamp((p.landing||0)/.17,0,1);
       const art=p.special||tell ? combat.currentMove(p) : null;
       const charging=art && p.attackTime<art.windup;
@@ -358,9 +366,9 @@
         pulse.scale.set(size,size*.72,22);
         pulse.material.opacity=charging ? .4+.55*k : (1-k)*.86;
       }
-      if(p.combo!==lastMove || time-lastTime>.1 || !bones.active)history.length=0;
+      if(p.combo!==lastMove || time-lastTime>.1 || !bones.active || (swing && (p.attackTime<swing.windup*.55 || p.attackTime>swing.windup+swing.active+.09)))history.length=0;
       lastTime=time;lastMove=p.combo;
-      if(bones.active){
+      if(bones.active && !state.freeze){
         const rear=bones.twin && !p.special && p.combo%2===0;
         const angle=rear?bones.backTheta:bones.theta;
         const grip=rear?back:hand;
@@ -590,6 +598,22 @@
       ctx.clearRect(0,0,canvas.width,canvas.height);
       ctx.save();
       ctx.lineCap='round';
+      for(const p of state.players){
+        if(!p.superArt || reduced.matches || p.attackTime>.42)continue;
+        const [x,y]=project(vector(p.x,374-p.y+72,0)), u=p.attackTime/.42;
+        ctx.save();
+        ctx.globalAlpha=Math.sin(Math.PI*u);
+        const g=ctx.createRadialGradient(x,y,30*scale,x,y,400*scale);
+        g.addColorStop(0,'#130d2800');g.addColorStop(1,'#0501149c');
+        ctx.fillStyle=g;ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.translate(x,y);ctx.strokeStyle='#ffe6a2';ctx.lineWidth=2*scale;
+        for(let k=0;k<24;k++){
+          ctx.rotate(Math.PI/12);
+          ctx.beginPath();ctx.moveTo((68+u*130)*scale,0);ctx.lineTo((100+u*190+k%3*28)*scale,0);ctx.stroke();
+        }
+        ctx.restore();
+      }
+      if(state.boxes)combat.drawVolumes(ctx,state,(x,y)=>project(vector(x,374-y,0)));
       if(state.phase==='fight'||state.phase==='countdown'){
         fighters.forEach((model,i)=>{
           const [x,y]=project(model.labelAnchor);
