@@ -187,6 +187,29 @@
     primary($('ak-ready'),!isOnline()?(state.cpu&&state.difficulty==='训练'?'进入训练':'开始对战'):armed?'已就绪 · 取消':other?'好友已就绪 · 准备开战':'准备就绪');
   }
 
+  function scorecard(summary){
+    const panel=document.createElement('div');
+    panel.className='v-stats';
+    const [a,b]=summary.stats;
+    const label=i=>(state.cpu&&i===1?'CPU':'P'+(i+1))+'  '+fighters[summary.ids[i]].name;
+    const head=document.createElement('header');
+    for(const value of [label(0),summary.rounds.join('  —  '),label(1)]){
+      const el=document.createElement('b');el.textContent=value;head.append(el);
+    }
+    panel.append(head);
+    for(const [k,name] of [['damage','总伤害'],['combo','最高连击'],['guard','成功格挡'],['parry','精准格挡'],['punish','反击命中'],['tech','拆投']]){
+      if(!a[k]&&!b[k]&&k==='tech')continue;
+      const row=document.createElement('div');
+      for(const n of [a[k],name,b[k]]){
+        const node=document.createElement(typeof n==='number'?'b':'span');
+        node.textContent=n;
+        if(n===Math.max(a[k],b[k]) && a[k]!==b[k])node.className='leader';
+        row.append(node);
+      }
+      panel.append(row);
+    }
+    return panel;
+  }
   let resultMode='';
   function result() {
     const visible=confirmExit||state.paused||state.phase==='matchover';
@@ -194,11 +217,12 @@
     if(!visible){resultMode='';return;}
     const el=$('ak-result-box');
     const mode=confirmExit?'exit':state.phase==='matchover'?'over':'pause';
-    const headline=mode==='exit'?'离开本场对战？':mode==='over'?($('announcement').lastElementChild.textContent||'对战结束'):'已暂停';
+    const headline=mode==='exit'?'离开本场对战？':mode==='over'?(state.summary?.outcome||'对战结束'):'已暂停';
     const stamp=mode+headline+String(state.votes)+String(state.score);
     if(resultMode===stamp)return;
     resultMode=stamp;
     apply('releaseInputs');
+    el.classList.toggle('v-over',mode==='over');
     el.innerHTML='<strong></strong><button class="ak-confirm" id="ak-result-main"></button><button class="ak-text-btn" id="ak-result-alt"></button>';
     el.firstElementChild.textContent=headline;
     primary($('ak-result-main'),mode==='over'?(isOnline()?'返回备战':'再来一场'):'继续对战');
@@ -213,11 +237,16 @@
         const edit=document.createElement('button');edit.className='ak-text-btn';edit.textContent='返回备战';
         edit.onclick=()=>{apply('reset');setPage('loadout');};$('ak-result-main').after(edit);
       }
-      if(!state.spectator && state.rules?.mode!=='survival'){
-        el.firstElementChild.textContent+='  ·  '+state.score.join(' : ');
+      if(state.summary){
+        el.firstElementChild.after(scorecard(state.summary));
+        if(state.rules.mode!=='survival'){
+          const tally=document.createElement('small');tally.textContent='累计胜场  '+state.score.join(' : ');
+          el.firstElementChild.append(tally);
+        }
       }
       const clips=document.createElement('div');clips.className='v-clips';
       clips.innerHTML='<button>整场回放</button><button>最后一击</button>';
+      if(window.ArenaSeries.clipped()||state.spectator)clips.children[0].textContent='对战回放';
       clips.children[0].onclick=()=>window.ArenaSeries.play(false);
       clips.children[1].onclick=()=>window.ArenaSeries.play(true);
       $('ak-result-alt').before(clips);

@@ -7,10 +7,8 @@
   const names = ['落日云城','雨夜街区','深空轨道','雪夜神社','熔岩工厂','赛博天台'];
   const traits = {katana:'均衡',staff:'长距',twin:'速攻'};
   const actions = ['crouch','medium','heavy','grab','special','left','right','jump','attack','guard','dash'];
-  const keysets = [
-    {KeyS:'crouch',KeyI:'medium',KeyO:'heavy',KeyH:'grab',KeyU:'special',KeyA:'left',KeyD:'right',KeyW:'jump',KeyJ:'attack',KeyK:'guard',KeyL:'dash'},
-    {ArrowDown:'crouch',Digit5:'medium',Numpad5:'medium',Digit6:'heavy',Numpad6:'heavy',Digit0:'grab',Numpad0:'grab',Digit4:'special',Numpad4:'special',ArrowLeft:'left',ArrowRight:'right',ArrowUp:'jump',Digit1:'attack',Digit2:'guard',Digit3:'dash',Numpad1:'attack',Numpad2:'guard',Numpad3:'dash'}
-  ];
+  const controls=window.ArenaInput;
+  const keysets=controls.keys;
   const fresh = () => Object.fromEntries(actions.map(a => [a,false]));
   const keys = new Set();
   const touchStrike=['attack','attack'];
@@ -85,24 +83,67 @@
   let guestReady = false, hostArmed = false, roundId = 0;
   let difficulty='标准', dummy=0, showBoxes=false, practiceDamage=0;
   const practice=()=>cpu && difficulty==='训练';
+  const drills=['木桩','站防','蹲防','重击','首击后防','防后抢招','跳入'];
+  const inputLog=document.createElement('div');
+  inputLog.id='lab-inputs';inputLog.hidden=true;$('screen').append(inputLog);
+  const actionNames={left:'←',right:'→',jump:'↑',crouch:'↓',attack:'轻',medium:'中',heavy:'重',guard:'防',grab:'投',dash:'闪',special:'必'};
+  let lastCommand='',afterHit=0,drillDelay=0;
+  function centerDrill(){
+    const [a,b]=state.players;
+    const gap=dummy===6?154:Math.min(98,window.ArenaCombat.normal(a,'light').reach-5);
+    a.x=500-gap*.5;b.x=500+gap*.5;
+    a.energy=b.energy=120;state.timeLeft=60;
+    inputLog.replaceChildren();lastCommand='';afterHit=0;drillDelay=.4;
+  }
+  function spar(input,dt){
+    const [a,b]=state.players;
+    const keys=Object.keys(actionNames).filter(k=>input[k]).map(k=>actionNames[k]).join(' + ');
+    if(keys && keys!==lastCommand){
+      const item=document.createElement('kbd');item.textContent=keys;inputLog.append(item);
+      if(inputLog.childElementCount>6)inputLog.firstChild.remove();
+    }
+    lastCommand=keys;
+    const dx=a.x-b.x,d=Math.abs(dx),toward=dx<0?'left':'right';
+    const ready=b.attackTime<0&&!b.down&&!b.stun&&!b.falling&&!b.grabbed&&!b.blockTime;
+    if(!state.freeze && !state.film){
+      drillDelay=Math.max(0,drillDelay-dt);afterHit=Math.max(0,afterHit-dt);
+    }
+    if(dummy===1)return {guard:true};
+    if(dummy===2)return {guard:true,crouch:true};
+    if(dummy===4)return {guard:afterHit>0};
+    if(dummy===5){
+      const jab=b.blockTime>0 && b.blockTime<.09 && !b.attackBuffer && !b.held.attack;
+      return {guard:true,attack:jab};
+    }
+    if(dummy===3){
+      if(d>window.ArenaCombat.normal(b,'heavy').reach-6)return {[toward]:true};
+      if(ready && !drillDelay){drillDelay=1.35;return {heavy:true};}
+    }
+    if(dummy===6 && ready){
+      if(b.y<374)return {[toward]:d>57,attack:b.vy>90 && !b.held.attack};
+      if(!drillDelay){drillDelay=1.58;return {jump:true,[toward]:d>65};}
+    }
+    return {};
+  }
   const lab=document.createElement('div');
   lab.id='ak-lab';lab.hidden=true;
   lab.innerHTML='<button type="button" id="lab-dummy"></button><span></span><button type="button" id="lab-box">判定</button><button type="button" id="lab-reset">重置</button>';
   $('screen').append(lab);
-  $('lab-dummy').onclick=()=>{dummy=(dummy+1)%4;updateLab();};
+  $('lab-dummy').onclick=()=>{dummy=(dummy+1)%drills.length;$('lab-reset').click();};
   $('lab-box').onclick=()=>{showBoxes=!showBoxes;updateLab();};
   $('lab-reset').onclick=()=>{
     if(!practice()||!running||paused)return;
     state=create(gear,arena,chars,skills);state.phase='fight';state.phaseTime=0;
-    state.players[0].x=436;state.players[1].x=564;practiceDamage=0;clearInputs();cue='';hudCache='';
+    centerDrill();practiceDamage=0;clearInputs();cue='';hudCache='';
     updateLab();
   };
   function updateLab(){
     lab.hidden=!practice()||!running||paused;
+    inputLog.hidden=lab.hidden;
     if(lab.hidden)return;
     state.boxes=showBoxes;
     $('lab-box').setAttribute('aria-pressed',String(showBoxes));
-    const label=['木桩','站防','蹲防','重击'][dummy];
+    const label=drills[dummy];
     if($('lab-dummy').textContent!==label)$('lab-dummy').textContent=label;
     const p=state.players[0], w=window.ArenaCombat.currentMove(p), t=p.attackTime;
     const phase=t<0?'待机':t<w.windup?'起手':t<w.windup+w.active?'判定':'收招';
@@ -123,7 +164,7 @@
   try { enabled = localStorage.getItem('neon-clash-sfx') !== 'off'; } catch {}
   sound.setEnabled(enabled);
   function playerInputs(i) {
-    const result = {...touchHeld[i]};
+    const result = {...touchHeld[i],...controls.held(i)};
     for (const code of keys) {
       const action = keysets[i][code];
       if (action) result[action] = true;
@@ -136,7 +177,7 @@
     if(action==='special')presses.artDir=Number(!!input.right)-Number(!!input.left);
   }
   function clearInputs() {
-    keys.clear();
+    keys.clear();controls.reset();
     window.ArenaTouch.clear();
     touchHeld.forEach(seat => Object.assign(seat,fresh()));
     localImpulses = [fresh(),fresh()];
@@ -150,13 +191,19 @@
   }
   function setInfo(text) { $('network-info').textContent = text; }
   function send(message) { if (room && ready) room.send(message); }
+  function outcomeLabel(){
+    if(state.rules.mode==='survival'&&state.phase==='matchover')return '生存 · '+state.scores[0]+' 胜';
+    const victor=cpu && state.winner===1?'CPU':'P'+(state.winner+1);
+    return state.winner<0?'平局':victor+' 获胜';
+  }
   function view() {
     return {online,cpu,difficulty,rules,teams,delay,score,spectator,guests,recovering,votes:[...votes],transport:room?.transport||(ready?'直连':''),running,paused,phase:state.phase,role:room?(room.isHost?'host':'guest'):'local',
       ready,inRoom:!!room,pending,arena,gear:[...gear],chars:[...chars],skills:[...skills],
+      summary:state.phase==='matchover'?{outcome:outcomeLabel(),stats:state.stats,rounds:state.scores,ids:state.players.map(p=>p.charId)}:null,
       guestReady,hostArmed,invited,latency,jitter:Math.round(jitter),code:room?.code||''};
   }
   function pushSetup() {
-    send({type:'setup',version:9,...setup(),guestReady,hostArmed});
+    send({type:'setup',version:10,...setup(),guestReady,hostArmed});
   }
   function canPick(slot) {
     return (slot===0||slot===1) && (!running||state.phase==='matchover') && (!online || (ready && slot===(room.isHost?0:1)));
@@ -256,13 +303,14 @@
   const binding = (letters,text) => '<span class="binding"><span class="keys">'+letters.map(k=>'<kbd>'+k+'</kbd>').join('')+'</span>'+text+'</span>';
   function buildGuides() {
     const labels = ['移动','跳跃','下蹲','轻击','中击','重击','投技','防御','身法','必杀'];
-    const groups = [[['A','D'],['W'],['S'],['J'],['I'],['O'],['H'],['K'],['L'],['U']],[['←','→'],['↑'],['↓'],['1'],['5'],['6'],['0'],['2'],['3'],['4']]];
+    const groups=controls.groups();
     const seats = cpu ? [0] : online ? [room && !room.isHost ? 1 : 0] : [0,1];
     if (smallTouchScreen) {
       $('control-rows').textContent='下滑摇杆下蹲，前进＋轻击出中击，格挡＋轻击投技。';
     } else {
       $('control-rows').innerHTML = seats.map((seat,index) => '<div class="control-row p'+(seat+1)+'"><span class="player-label">P'+(seat+1)+'</span>'+groups[index].map((g,j)=>binding(g,labels[j])).join('')+'</div>').join('');
     }
+    $('guide-reset').textContent=keysets.some(set=>set.KeyR)?'点击重置恢复站位。':'按 R 重置站位。';
     if (touch) window.ArenaTouch.build($('touch-deck'), seats, (i,action,pressed) => {
       if (pressed && (spectator||recovering||!running || paused || state.phase==='matchover' || $('guide').open || $('ak-result')?.hidden===false)) return;
       if(action==='attack'){
@@ -289,11 +337,11 @@
     if (online && (!ready || !room?.isHost || !guestReady || !hostArmed)) return;
     if (running && state.phase!=='matchover') { togglePause(); return; }
     sound.unlock(); sound.play('start');
-    series.clear();votes=[false,false];
+    series.clear();votes=[false,false];controls.newSeats();
     state=create(gear,arena,chars,skills,practice()?{}:rules,teams);running=true; paused=false; cue=''; remote=fresh(); clearInputs();
     resetClock();frameId=0;thinkAt=0;practiceDamage=0;
     if(practice()){
-      state.phase='fight';state.phaseTime=0;state.players[0].x=436;state.players[1].x=564;
+      state.phase='fight';state.phaseTime=0;centerDrill();
     }
     roundId++; guestReady=false;hostArmed=false;prediction=null;
     lastFrame=performance.now(); snapshotAt=0; hudCache='';
@@ -370,11 +418,15 @@
       const points=el.querySelector('.points'),count=state.rules.mode==='relay'?3:2;
       if(points.children.length!==count)points.innerHTML='<i></i>'.repeat(count);
       [...el.querySelectorAll('.points i')].forEach((p,j)=>p.classList.toggle('won',state.scores[i]>j));
+      let bench=el.querySelector('.bench');
+      if(!bench){bench=document.createElement('span');bench.className='bench';points.before(bench);}
+      const lost=state.scores[1-i]-(state.phase==='roundover'&&state.winner===1-i?1:0);
+      bench.textContent=count===3?state.teams[i].slice(lost+1).map(n=>titles[n]).join(' · '):'';
+      bench.hidden=!bench.textContent;
     });
     $('clock').textContent=practice()?'∞':String(timer).padStart(2,'0');
     $('round').textContent='ROUND '+String(round).padStart(2,'0');
-    const victor=cpu && state.winner===1?'CPU':'P'+(state.winner+1);
-    const outcome=state.rules.mode==='survival'&&state.phase==='matchover'?'生存 · '+state.scores[0]+' 胜':state.winner<0?'平局':victor+' 获胜';
+    const outcome=outcomeLabel();
     const labels = {
       paused:['PAUSED','已暂停','已暂停'],
       countdown:['ROUND '+String(round).padStart(2,'0'),'READY','准备开战'],
@@ -496,6 +548,47 @@
   const fromBits=value=>Object.fromEntries(actions.map((key,i)=>[key,!!(value&(1<<i))]));
   let tickNo=0, remainder=0, dirty=Infinity, newest=0, previousTick=-1;
   let clockOrigin=null, jitter=0, lastRemoteAt=0;
+  // Protocol 10: omit defaults, but never depend on the previous packet.
+  const baseline=create().players;
+  const fields=[...Object.keys(baseline[0]).filter(key=>key!=='held'),
+    'finishTime','finishX','finishY','echoX','echoY','echoTime','cut'];
+  function packState(s){
+    const players=s.players.map((p,i)=>{
+      const out=[bitsFor(p.held)];
+      for(let j=0;j<fields.length;j++){
+        const name=fields[j],v=p[name];
+        if(v!==undefined && v!==baseline[i][name])out.push(j,v);
+      }
+      return out;
+    });
+    return {...s,packed:10,players};
+  }
+  function unpackState(data){
+    if(data?.packed!==10||!Array.isArray(data.players)||data.players.length!==2)return null;
+    const players=[];
+    for(const row of data.players){
+      if(!Array.isArray(row)||row.length>1+fields.length*2||row.length%2!==1||!Number.isInteger(row[0]))return null;
+      const base=baseline[players.length];
+      const p={...base,held:fromBits(row[0])};
+      for(let j=1;j<row.length;j+=2){
+        const n=row[j],value=row[j+1];
+        if(!Number.isInteger(n)||n<0||n>=fields.length)return null;
+        const key=fields[n],type=typeof (base[key]??0);
+        if(typeof value!==type || (type==='number'&&!Number.isFinite(value)) || (type==='string'&&value.length>48))return null;
+        p[key]=value;
+      }
+      players.push(p);
+    }
+    const {packed,...s}=data;return {...s,players};
+  }
+  function wireInput(input){
+    return bitsFor(input) | (input.artDir==null?0:((input.artDir+2)<<actions.length));
+  }
+  function readInput(bits){
+    const input=fromBits(bits),dir=bits>>actions.length;
+    if(dir>0&&dir<=3)input.artDir=dir-2;
+    return input;
+  }
   function resetClock(){
     hostQueue.length=0;predictedTick=0;predictedInput={};remoteInput={};futureInputs=[];
     knownTick=0;lastHostBits=-1;anchorHeld={};anchorFuture=[];hostTransitions.clear();
@@ -548,7 +641,7 @@
     }
     remainder+=dt*HZ;
     while(remainder>=1-1e-8){
-      const bits=bitsFor(local);
+      const bits=wireInput(local);
       if(bits!==lastHostBits){
         lastHostBits=bits;
         send({type:'hostKeys',roundId,tick:tickNo+delay*2,bits});
@@ -571,12 +664,12 @@
     if ($('ak-result')?.hidden===false && !online) return;
     if (online && !room?.isHost) { transmitInput(); return; }
     const p1=withPresses(playerInputs(0),localImpulses[0]);
-    const p2=online ? null : practice() ? [{},{guard:true},{guard:true,crouch:true},{heavy:state.players[1].attackTime<0}][dummy] :
+    const p2=online ? null : practice() ? spar(p1,dt) :
       cpu ? computer(now,dt) : withPresses(playerInputs(1),localImpulses[1]);
     const events=online?correctedStep(now,dt,p1):step(state,[p1,p2],dt);
     if(practice()){
       const [a,b]=state.players;
-      if(b.hp<100)practiceDamage=(a.hits>1?practiceDamage:0)+100-b.hp;
+      if(b.hp<100){practiceDamage=(a.hits>1?practiceDamage:0)+100-b.hp;afterHit=1.2;}
       state.timeLeft=60;
       for(const p of state.players){
         p.energy=120;p.hp=100;
@@ -586,8 +679,8 @@
     if(!online)localImpulses=[fresh(),fresh()];
     events.forEach(e => sound.play(e.type,e.player));
     if (online && (now-snapshotAt>=(room?.transport==='直连'?29:45) || events.length || state.phase==='matchover')) {
-      snapshotAt=now; send({type:'frame',state,events,roundId,frameId:++frameId,tick:tickNo,ack,
-        held:timeline.at(-1)?.local||{},future:hostQueue.slice()});
+      snapshotAt=now; send({type:'frame',state:packState(state),events,roundId,frameId:++frameId,tick:tickNo,ack,
+        held:wireInput(timeline.at(-1)?.local||{}),future:hostQueue.map(wireInput)});
     }
   }
   function withPresses(held,presses) {
@@ -620,6 +713,7 @@
     }
   }
   function watchFrame(msg){
+    msg.state=unpackState(msg.state);
     if(!spectator||!validState(msg.state)||!validSetup(msg)||!Number.isSafeInteger(msg.roundId))return;
     if(running && msg.roundId<roundId)return;
     const first=!running||roundId!==msg.roundId;
@@ -657,6 +751,9 @@
   }
   function frame(now) {
     const dt=Math.min(.10,Math.max(0,(now-lastFrame)/1000)); lastFrame=now;
+    if(running&&!spectator&&!recovering&&!document.hidden&&!paused&&state.phase!=='matchover'&&!$('guide').open&&!controls.isOpen()&&$('ak-result')?.hidden!==false){
+      controls.sample(online||cpu);
+    }
     simulate(now,dt);
     if (ready && !spectator && !recovering && now-lastPing>1100) {lastPing=now;send({type:'ping',at:now});}
     const clip=series.playback(dt);
@@ -664,7 +761,7 @@
     if(running && !practice() && !recovering && !paused && !clip){
       series.record(state,now);
     }
-    if(running && guests && room?.broadcast)room.broadcast({type:'spectate',...setup(),state,roundId,sequence:++sequence});
+    if(running && guests && room?.broadcast)room.broadcast({type:'spectate',...setup(),state,roundId,sequence:++sequence},packState);
     if (!clip && !spectator && !recovering && online && room && !room.isHost && running && prediction && state.phase==='fight' && now-guestAt<200){
       advancePrediction(now);
       if(prediction.phase==='fight')imageState=prediction;
@@ -696,19 +793,22 @@
   }
   function mode(value,solo=false) {
     if (pending || room || (running && state.phase!=='matchover')) return;
-    score=[0,0];scored=-1;rules=cleanRules();delay=0;teams=chars.map(c=>lineup(c));
+    controls.newSeats();score=[0,0];scored=-1;rules=cleanRules();delay=0;teams=chars.map(c=>lineup(c));
     cpu=solo;online=value; setInfo(''); reset(); buildGuides(); sound.play('select');
   }
   function validGear(value){return Array.isArray(value)&&value.length===2&&value.every(v=>typeof v==='string'&&Object.hasOwn(weapons,v));}
   function validSetup(msg){return validGear(msg.gear)&&Number.isInteger(msg.arena)&&msg.arena>=0&&msg.arena<names.length;}
   function validState(s) {
-    return s && s.rules && Number.isFinite(s.rules.hp) && Object.hasOwn(window.ArenaCombat.formats,s.rules.mode) &&
+    return s && Array.isArray(s.stats)&&s.stats.length===2&&s.stats.every(row=>row &&
+      ['damage','combo','parry','punish','guard','tech'].every(k=>Number.isSafeInteger(row[k])&&row[k]>=0)) &&
+      Array.isArray(s.teams)&&s.teams.length===2 && s.teams.every(t=>Array.isArray(t)&&t.length===3&&t.every(n=>[0,1,2,3].includes(n))) &&
+      s.rules && Number.isFinite(s.rules.hp) && Object.hasOwn(window.ArenaCombat.formats,s.rules.mode) &&
       Number.isInteger(s.arena)&&s.arena>=0&&s.arena<names.length && Array.isArray(s.scores)&&s.scores.length===2 &&
       (!s.film || [0,1].includes(s.film.i)&&[0,1,2,3].includes(s.film.id)) && Array.isArray(s.waves) && s.waves.length<=4 && s.waves.every(w=>w && Number.isFinite(w.x) && Number.isFinite(w.y) && (w.player===0||w.player===1)) && Array.isArray(s.players) && s.players.length===2 && s.players.every(p=>p && Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.hp)&&Number.isInteger(p.charId)&&p.charId>=0&&p.charId<4&&Number.isFinite(p.poise)&&p.held&&Number.isFinite(p.energy)&&Number.isFinite(p.artCool)&&Object.hasOwn(window.ArenaCombat.skills,p.skill)&&Object.hasOwn(weapons,p.weapon)) && Array.isArray(s.effects) && s.effects.length<300 && Array.isArray(s.scores) && s.scores.length===2 && ['fight','countdown','roundover','matchover'].includes(s.phase) && Number.isFinite(s.timeLeft) && Number.isFinite(s.phaseTime);
   }
   function receive(msg) {
     if (!room || !msg || typeof msg!=='object') return;
-    if ((msg.type==='setup'||msg.type==='hello') && msg.version!==9) {
+    if ((msg.type==='setup'||msg.type==='hello') && msg.version!==10) {
       leaveRoom('双方游戏版本不同，请刷新页面后重新开房。');
       return;
     }
@@ -737,9 +837,10 @@
       if(msg.type==='hello') pushSetup();
       return;
     }
+    if(msg.type==='frame')msg.state=unpackState(msg.state);
     if(msg.type==='hostKeys' && running && msg.roundId===roundId && Number.isSafeInteger(msg.tick) &&
        msg.tick>=knownTick && msg.tick<=knownTick+64 && Number.isInteger(msg.bits)){
-      hostTransitions.set(msg.tick,fromBits(msg.bits));
+      hostTransitions.set(msg.tick,readInput(msg.bits));
       if(msg.tick<predictedTick && state.phase==='fight')rewindPrediction(performance.now());
       return;
     }
@@ -771,7 +872,7 @@
       for(const tick of hostTransitions.keys())if(tick<knownTick)hostTransitions.delete(tick);
       if (state.phase==='fight') {
         while(historyInputs.length>1 && historyInputs[1].id<=ack)historyInputs.shift();
-        anchorHeld=msg.held||{};anchorFuture=Array.isArray(msg.future)?msg.future.slice(0,8):[];
+        anchorHeld=readInput(msg.held);anchorFuture=Array.isArray(msg.future)?msg.future.slice(0,8).map(readInput):[];
         rewindPrediction(now);
       }
       updateHud();
@@ -803,7 +904,7 @@
       if(!room){earlyReady=true;return;}
       ready=true;setInfo(room.isHost?'好友已加入，可以开始对战。':'已加入房间，由房主开始对战。');
       syncControls();buildGuides();setStatus('好友已就位');sound.play('select');
-      if(room.isHost) pushSetup(); else send({type:'hello',version:9});
+      if(room.isHost) pushSetup(); else send({type:'hello',version:10});
       inbox.splice(0).forEach(receive);
     }
     const callbacks={
@@ -875,7 +976,7 @@
     if(series.active()||spectator||recovering||$('rulebook').open)return;
     if($('guide').open || e.ctrlKey || e.altKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))return;
     if (window.ArcadeUI && window.ArcadeUI.screen()!=='fight') return;
-    if(practice() && e.code==='KeyR' && !e.repeat){$('lab-reset').click();return;}
+    if(practice() && !keysets.some(set=>set.KeyR) && e.code==='KeyR' && !e.repeat){$('lab-reset').click();return;}
     if(e.code==='Escape'&&!e.repeat){if($('cabinet').classList.contains('full-view')){$('cabinet').classList.remove('full-view');setFullscreenUI();}else togglePause();return;}
     if(e.code==='Enter'&&!e.repeat&&!online&&state.phase!=='matchover'&&e.target.tagName!=='BUTTON'){e.preventDefault();startMatch();return;}
     if(!running||paused||state.phase==='matchover'||$('ak-result')?.hidden===false)return;
@@ -889,7 +990,7 @@
   document.addEventListener('visibilitychange',()=>{if(document.hidden){clearInputs();if(running&&!online&&!paused&&state.phase!=='matchover')togglePause();}lastFrame=performance.now();});
   setInterval(()=>{if(document.hidden&&online&&ready&&running){const now=performance.now();simulate(now,Math.min(.25,(now-lastFrame)/1000));lastFrame=now;}},50);
   window.addEventListener('pagehide',()=>room?.close());
-  window.ArcadeGame={view,mode,configure,rematch,watchLink,refreshHud(){hudCache='';updateHud();},difficulty(value){if(cpu&&!running){difficulty=value;syncControls();}},releaseInputs:clearInputs,character:(slot,id)=>pick('character',slot,id),skill:(slot,id)=>pick('skill',slot,id),
+  window.ArcadeGame={view,mode,bindingsChanged(){clearInputs();controls.newSeats();buildGuides();},configure,rematch,watchLink,refreshHud(){hudCache='';updateHud();},difficulty(value){if(cpu&&!running){difficulty=value;syncControls();}},releaseInputs:clearInputs,character:(slot,id)=>pick('character',slot,id),skill:(slot,id)=>pick('skill',slot,id),
     guestReady:v=>confirmSeat(false,v),hostArmed:v=>confirmSeat(true,v),start:startMatch,leave:leaveRoom,
     reset(){if(online){if(!running||state.phase!=='matchover')return;send({type:'lobby'});}reset();}
   };

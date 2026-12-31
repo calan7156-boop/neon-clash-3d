@@ -214,11 +214,12 @@
     }
     if(isHost){
       s.handle.watchKey=watchKey;
-      s.handle.broadcast=packet=>{
+      s.handle.broadcast=(packet,pack)=>{
         if(!viewers.size)return;
         const now=performance.now();
         if(now-lastWatch<(packet.state.phase==='matchover'?600:50))return;
         lastWatch=now;
+        packet={...packet,state:pack(packet.state)};
         for(const c of viewers){
           if(!c.open || c.dataChannel?.bufferedAmount>32768)continue;
           try{c.send(packet);}catch{viewers.delete(c);}
