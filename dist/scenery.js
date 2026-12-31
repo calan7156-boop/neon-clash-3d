@@ -461,8 +461,8 @@
 
   function footprints(ctx,state,t) {
     if(reduced.matches || state.phase!=='fight')return;
-    const rain=state.arena===1;
-    const color=['#ffc26e','#99edff','#d2baff'][state.arena];
+    const rain=state.arena===1||state.arena===5;
+    const color=['#ffc26e','#99edff','#d2baff','#d6f5ff','#ffa045','#4befff'][state.arena];
     ctx.save();
     ctx.strokeStyle=color;
     for(const p of state.players){
@@ -496,6 +496,7 @@
   window.ArenaScenery={
     footprints,
     draw(ctx,arenaIndex,tSeconds=0) {
+      if(arenaIndex>=3)return window.ArenaArt.draw(ctx,arenaIndex,reduced.matches?0:tSeconds);
       const index=arenaIndex===1||arenaIndex===2?arenaIndex:0;
       const image=paintings[index];
       if(image.naturalWidth) {

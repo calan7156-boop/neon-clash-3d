@@ -175,6 +175,22 @@
     "unavailable-id": "房间号码冲突，请重新创建"
   };
 
+  async function observe(code,key,cb){
+    const Peer=await loadPeer();
+    const peer=new Peer(undefined,{secure:true,debug:0});
+    let closed=false,link;
+    const close=()=>{closed=true;peer.destroy();};
+    function end(){if(closed)return;close();cb.onClose('观战连接已结束');}
+    const timeout=setTimeout(()=>{if(!link?.open)end();},20000);
+    peer.on('open',()=>{
+      link=peer.connect(peerPrefix+code,{reliable:false,serialization:'json',metadata:{viewer:key}});
+      link.on('open',()=>{clearTimeout(timeout);cb.onStatus('已连接 · 等待房主开战');});
+      link.on('data',data=>{if(!closed && data?.type==='spectate')cb.onMessage(data);});
+      link.on('close',end);link.on('error',end);
+    });
+    peer.on('error',end);peer.on('close',end);
+    return {close,code,send:()=>false,isHost:false};
+  }
   async function internetRoom(joinCode, cb, remaining = 2) {
     cb.onStatus?.(joinCode ? "正在寻找朋友的房间…" : "正在连接互联网房间服务…");
     const Peer = await loadPeer();
@@ -184,6 +200,44 @@
     const peer = new Peer(isHost ? peerPrefix + code : undefined, { secure: true, debug: 0 });
     const s = session(code, isHost, cb);
     let active = null;
+    const viewers=new Set();
+    const key=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+    const watchKey=key(),seatKey=key();
+    let reserved='',retryTimer,deadline=0,lastWatch=0;
+    function viewer(c){
+      if(c.metadata.viewer!==watchKey || viewers.size>=3){c.close();return;}
+      viewers.add(c);
+      const count=()=>cb.onViewers?.([...viewers].filter(v=>v.open).length);
+      const remove=()=>{viewers.delete(c);count();};
+      c.on('open',count);c.on('close',remove);c.on('error',remove);
+      setTimeout(()=>{if(!c.open){remove();c.close();}},12000);
+    }
+    if(isHost){
+      s.handle.watchKey=watchKey;
+      s.handle.broadcast=packet=>{
+        if(!viewers.size)return;
+        const now=performance.now();
+        if(now-lastWatch<(packet.state.phase==='matchover'?600:50))return;
+        lastWatch=now;
+        for(const c of viewers){
+          if(!c.open || c.dataChannel?.bufferedAmount>32768)continue;
+          try{c.send(packet);}catch{viewers.delete(c);}
+        }
+      };
+    }
+    const join=()=>bind(peer.connect(peerPrefix+code,{reliable:true,serialization:'json',metadata:{game:'stick-arena-v1',seatKey}}));
+    function reconnect(){
+      if(s.closed)return;
+      if(!deadline){
+        deadline=Date.now()+22000;cb.onRecover?.(true);
+        retryTimer=setInterval(()=>{
+          if(Date.now()>deadline){s.finish('重连超时，房间已关闭');return;}
+          if(peer.disconnected&&!peer.destroyed){try{peer.reconnect();}catch{}return;}
+          if(!isHost && !active && peer.open){try{join();}catch{}}
+        },900);
+      }
+    }
+
     let realtime=null, fastReady=false;
     // Negotiate an independent unordered stream. Room control, match boundaries
     // and periodic keyframes always stay on the original reliable channel.
@@ -214,21 +268,26 @@
     function control(connection, type) { if (connection.open) connection.send({ arena: 1, type }); }
     function bind(connection) {
       if (s.closed) { connection.close(); return; }
-      if (isHost && (active || connection.metadata?.game !== "stick-arena-v1")) {
+      if(isHost && connection.metadata?.viewer){viewer(connection);return;}
+      if(isHost && reserved && connection.metadata?.seatKey===reserved && active && active!==connection){
+        const previous=active;active=null;clearTimeout(channelTimeout);clearInterval(heartbeat);previous.close();
+      }
+      if (isHost && (active || (reserved && reserved!==connection.metadata?.seatKey) || connection.metadata?.game !== "stick-arena-v1")) {
         connection.on("open", () => {
           control(connection, "full");
           setTimeout(() => connection.close(), 500);
         });
         return;
       }
-      active = connection;
+      active = connection;fastReady=false;realtime=null;
       channelTimeout = setTimeout(() => {
+        if(s.connected && connection===active){active=null;connection.close();reconnect();return;}
         if (!isHost) return s.finish("无法建立对战连接，请检查双方网络或使用同一局域网房间");
         if (active !== connection) return;
         active = null;
         connection.close();
         cb.onStatus?.("连接尝试超时，房间继续等待朋友加入");
-      }, 22000);
+      }, s.connected?4300:22000);
       connection.on("open", () => { openFast(connection);if (!isHost) control(connection, "hello"); });
       connection.on("data", packet => {
         if (active !== connection || s.closed || packet?.arena !== 1) return;
@@ -236,20 +295,23 @@
         if (packet.type === "full") return s.finish("这个房间已经有两位玩家");
         if(packet.type==='fast'){fastReady=true;return;}
         if ((isHost && packet.type === "hello") || (!isHost && packet.type === "welcome")) {
-          if (s.connected) return;
-          if (isHost) control(connection, "welcome");
+          if(isHost){reserved=connection.metadata?.seatKey||'';control(connection,"welcome");}
+          clearInterval(heartbeat);clearInterval(retryTimer);deadline=0;
           clearTimeout(channelTimeout);
           heartbeat = setInterval(() => {
-            if (Date.now() - lastPacket > 65000) s.finish("对手的连接已中断");
+            if(Date.now()-lastPacket>8500){lost();connection.close();}
             else control(connection, "ping");
-          }, 5000);
-          s.ready();
+          }, 2200);
+          if(s.connected)cb.onRecover?.(false);else s.ready();
         } else if (packet.type === "game") s.receive(packet.data);
         else if (packet.type === "leave") s.finish("对手已离开房间");
       });
       function lost() {
         if (active !== connection || s.closed) return;
         clearTimeout(channelTimeout);
+        if(s.connected){
+          active=null;fastReady=false;realtime=null;clearInterval(heartbeat);reconnect();return;
+        }
         if (isHost && !s.connected) {
           active = null;
           cb.onStatus?.("房间已创建，等待朋友加入");
@@ -279,6 +341,7 @@
       clearTimeout(setup);
       clearTimeout(channelTimeout);
       clearInterval(heartbeat);
+      clearInterval(retryTimer);
       if (active?.open) {
         try { control(active, "leave"); } catch { /* Channel already closed. */ }
       }
@@ -292,7 +355,7 @@
         if (!active) cb.onStatus?.("房间已创建，等待朋友加入");
       } else if (!active) {
         cb.onStatus?.("正在建立对战连接…");
-        bind(peer.connect(peerPrefix + code, { reliable: true, serialization: "json", metadata: { game: "stick-arena-v1" } }));
+        join();
       }
     });
     peer.on("connection", connection => isHost ? bind(connection) : connection.close());
@@ -302,7 +365,8 @@
       s.finish(explanations[err.type] || "房间连接失败，请稍后重试");
     });
     peer.on("disconnected", () => {
-      if (s.closed || s.connected || peer.destroyed) return;
+      if(s.closed||peer.destroyed)return;
+      if(s.connected){try{peer.reconnect();}catch{}return;}
       clearTimeout(setup);
       setup = setTimeout(() => s.finish("房间服务连接中断，请重新创建"), 12000);
       try { peer.reconnect(); } catch { s.finish("房间服务连接中断，请重试"); }
@@ -315,7 +379,7 @@
     }
   }
 
-  window.ArenaNetwork = {
+  window.ArenaNetwork = {observe,
     async create(callbacks = {}, options = {}) {
       const relay = window.ArenaRelay;
       if (relay && location.origin === relay.publicOrigin) return relay.open(null, callbacks, session);

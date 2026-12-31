@@ -1,0 +1,51 @@
+#ak-stage-tiles #arenas{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+#ak-stage-tiles .arena-btn{min-width:0;isolation:isolate}
+#ak-stage-tiles .arena-btn canvas{width:100%;aspect-ratio:1.65;object-fit:cover}
+#ak-stage-tiles .arena-btn strong{font-size:clamp(10px,1.15vw,14px)}
+#ak-shell .ak-field-head{gap:10px;justify-content:flex-start}
+#ak-stage-ownership{margin-left:auto}
+#ak-shell #v-rules,#rulebook select,#rulebook button:not(.ak-confirm),.v-clips button,#v-film button{
+ font:800 13px var(--ui);letter-spacing:.03em;border:1px solid #62708b66;background:#202737;color:#f3f6ff;
+ padding:7px 12px;border-radius:4px;cursor:pointer
+}
+#ak-shell #v-rules{color:#ffdc65;border-color:#ffdc6559;padding:5px 11px}
+#rulebook{width:min(440px,94vw);max-height:88dvh;overflow:auto;padding:22px;color:#fff;border:1px solid #68738b;
+ background:linear-gradient(140deg,#232c40,#0b0e19 78%);box-shadow:0 25px 90px #030514cc;border-radius:10px;font:700 14px var(--ui)}
+#rulebook::backdrop{background:#040717c9;backdrop-filter:blur(6px)}
+#rulebook header,#rulebook label,.v-team{display:flex;justify-content:space-between;align-items:center;gap:6px}
+#rulebook header{font-size:22px;margin-bottom:17px}
+#rulebook label,.v-team{margin:9px 0;color:#c7d6ed}
+#rulebook p{margin:16px 0;color:#b1c2da;font-size:13px}
+#rulebook .ak-confirm{width:100%;margin-top:12px}
+.v-modes{display:grid;grid-template-columns:repeat(2,1fr);gap:7px}
+#rulebook .v-modes button{height:42px}
+#rulebook button[aria-pressed=true],#v-film button:hover,.v-clips button:hover{background:#ffcf38;color:#080912;border-color:#ffda71}
+#rulebook button:disabled,#rulebook select:disabled{cursor:default;opacity:.65}
+.v-team select{flex:1;min-width:0;padding-inline:4px!important}
+.v-team b{color:#ffcc46}
+.v-clips{display:flex;gap:8px;justify-content:center}
+#v-watch{white-space:nowrap;color:#ffda69}
+#screen.v-replaying #ak-result,#screen.v-replaying #announcement,#screen.v-replaying .combo-count{display:none!important}
+#v-film:not([hidden]),#v-link:not([hidden]),#v-badge:not([hidden]){
+ position:absolute;left:50%;transform:translateX(-50%);z-index:7;background:#080c1ed9;
+ border:1px solid #8497bd59;color:white;white-space:nowrap;padding:6px 13px;
+ border-radius:4px;font:800 clamp(11px,1.2vw,17px) var(--ui);pointer-events:none
+}
+#v-film:not([hidden]){bottom:3%;display:flex;gap:6px;width:min(520px,95%);pointer-events:auto;padding:6px}
+#v-film input{min-width:30px;flex:1;accent-color:#ffcf38}
+#v-link:not([hidden]){top:42%;color:#ffda69;z-index:8}
+#v-badge:not([hidden]){top:16%;letter-spacing:.05em;color:#ffe187}
+@media(max-width:670px){
+ #ak-stage-tiles #arenas{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+ #ak-stage-tiles .arena-btn canvas{aspect-ratio:3.2}
+ #ak-shell .ak-field-head{gap:4px}
+ #ak-shell .ak-field-head h3{font-size:11px}
+ #ak-shell #v-rules,#ak-level{font-size:11px;padding:4px}
+ #v-film button{font-size:11px;padding:5px}
+ #v-badge:not([hidden]){top:22%;font-size:9px;padding:2px 4px}
+}
+@media(max-height:560px) and (orientation:landscape){
+ #ak-stage-tiles #arenas{grid-template-columns:repeat(6,minmax(0,1fr))}
+ #ak-stage-tiles .arena-btn canvas{aspect-ratio:2.6}
+ #ak-result-box{max-height:93%;overflow:auto}
+}

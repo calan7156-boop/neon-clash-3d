@@ -77,7 +77,7 @@
     const consecutive = now - meter.lastHit < 210 && meter.root.dataset.hpHit === hitClass;
     meter.totalLoss = (consecutive ? meter.totalLoss : 0) + meter.hp - hp;
     meter.lastHit = now;
-    meter.loss.textContent = '−' + meter.totalLoss + ' HP';
+    meter.loss.textContent = '−' + Math.round(meter.totalLoss*meter.maxHp/100) + ' HP';
     meter.root.dataset.hpHit = hitClass;
     clearTimeout(meter.lossTimer);
     meter.lossTimer = setTimeout(() => {
@@ -116,13 +116,15 @@
     const now = performance.now();
     hud.forEach((root, i) => {
       const meter = meters.get(root) || attach(root, i);
-      const hp = Math.min(100, Math.max(0, Math.ceil(state.players[i].hp)));
+      const actual=Math.ceil(state.players[i].hp),max=state.rules?.hp||100;
+      const hp=Math.min(100,Math.max(0,actual*100/max));
+      meter.maxHp=max;
       const reset = meter.hp === null || meter.running !== running || meter.matchId !== matchId ||
         meter.round !== state.round || (state.phase === 'countdown' && meter.phase !== 'countdown');
       if (reset || hp !== meter.hp) {
         meter.live.style.transform = 'scaleX(' + hp / 100 + ')';
-        meter.label.textContent = hp + ' HP';
-        meter.bar.setAttribute('aria-valuenow', String(hp));
+        meter.label.textContent = actual + ' HP';
+        meter.bar.setAttribute('aria-valuemax',String(max));meter.bar.setAttribute('aria-valuenow', String(actual));
         if (reset || !running || hp >= meter.hp) clearFeedback(meter, hp);
         else damageFeedback(meter, hp, now, wasBlocked(state, i));
         meter.hp = hp;

@@ -10,7 +10,7 @@
     {name:'紫电', call:'VOLT', color:'#be8cff'},
     {name:'曜影', call:'ECLIPSE', color:'#ffce46'}
   ];
-  const stages = ['落日云城','雨夜街区','深空轨道'];
+  const stages = ['落日云城','雨夜街区','深空轨道','雪夜神社','熔岩工厂','赛博天台'];
   const weaponList = [['katana','光刃'],['staff','脉冲棍'],['twin','双刃']];
   const skillList = [['dash','冲刺'],['step','疾步']];
   const panes = ['menu','lobby','roster','loadout','fight'];
@@ -47,14 +47,16 @@
       </section>
       <section class="ak-page ak-load" data-pane="loadout" aria-label="对战配置" hidden>
         <header class="ak-scene-title"><span class="ak-kicker">BATTLE SETUP</span><h2>对战配置</h2></header>
-        <div class="ak-kit-layout"><div id="ak-kits" class="ak-kits"></div><div class="ak-arena-pick"><div class="ak-field-head"><h3>选择竞技场</h3><small id="ak-stage-ownership"></small><select id="ak-level" aria-label="电脑难度和训练模式" hidden><option>入门</option><option selected>标准</option><option>困难</option><option>大师</option><option>训练</option></select></div><div id="ak-stage-tiles"></div></div>
+        <div class="ak-kit-layout"><div id="ak-kits" class="ak-kits"></div><div class="ak-arena-pick"><div class="ak-field-head"><h3>选择竞技场</h3><button id="v-rules"></button><small id="ak-stage-ownership"></small><select id="ak-level" aria-label="电脑难度和训练模式" hidden><option>入门</option><option selected>标准</option><option>困难</option><option>大师</option><option>训练</option></select></div><div id="ak-stage-tiles"></div></div>
           <div class="ak-go"><button class="ak-text-btn" data-back>‹ 重选斗士</button><button class="ak-confirm" id="ak-ready"></button></div>
         </div>
       </section>
       <section class="ak-page ak-match" data-pane="fight" aria-label="双人对战" hidden><div id="ak-match-mount"></div><div id="ak-result" hidden><div id="ak-result-box"></div></div></section>
     </div>
-    <footer class="ak-bottom"><button class="ak-text-btn" id="ak-back">‹ 返回</button><div class="ak-keytips" id="ak-navkeys"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>ENTER</kbd> 确认</span></div><span id="ak-location"></span><button id="ak-match-exit" class="ak-text-btn" hidden>${icon('exit')} 离开对战</button></footer>`;
+    <footer class="ak-bottom"><button class="ak-text-btn" id="ak-back">‹ 返回</button><div class="ak-keytips" id="ak-navkeys"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>ENTER</kbd> 确认</span></div><span id="ak-location"></span><button class="ak-text-btn" id="v-watch" hidden>邀请观战</button><button id="ak-match-exit" class="ak-text-btn" hidden>${icon('exit')} 离开对战</button></footer>`;
   document.querySelector('.shell').before(shell);
+  $('v-rules').onclick=()=>window.ArenaSeries.configure();
+  $('v-watch').onclick=()=>apply('watchLink');
   $('ak-title').append($('wordmark'));
   $('ak-lobby-controls').append($('network-actions'));
   $('ak-stage-tiles').append($('arenas'));
@@ -175,6 +177,9 @@
       kitKeys[0]=stamps;
     }
     $('ak-stage-ownership').textContent=isOnline()?'房主选图':'';
+    const training=state.cpu&&state.difficulty==='训练';
+    $('v-rules').disabled=training;
+    $('v-rules').textContent=training?'自由训练':'赛制 · '+(window.ArenaCombat.formats[state.rules?.mode]||'经典对决')+'  ▾';
     $('ak-level').hidden=!state.cpu;
     $('ak-level').value=state.difficulty||'标准';
     const armed=state.role==='guest'?state.guestReady:state.hostArmed;
@@ -190,7 +195,7 @@
     const el=$('ak-result-box');
     const mode=confirmExit?'exit':state.phase==='matchover'?'over':'pause';
     const headline=mode==='exit'?'离开本场对战？':mode==='over'?($('announcement').lastElementChild.textContent||'对战结束'):'已暂停';
-    const stamp=mode+headline;
+    const stamp=mode+headline+String(state.votes)+String(state.score);
     if(resultMode===stamp)return;
     resultMode=stamp;
     apply('releaseInputs');
@@ -198,6 +203,25 @@
     el.firstElementChild.textContent=headline;
     primary($('ak-result-main'),mode==='over'?(isOnline()?'返回备战':'再来一场'):'继续对战');
     $('ak-result-alt').textContent=mode==='exit'?'离开并返回主菜单':mode==='over'?'返回主菜单':'返回备战';
+    if(mode==='over'){
+      if(state.spectator){
+        primary($('ak-result-main'),'结束观战');
+        $('ak-result-alt').hidden=true;
+      }else if(isOnline()){
+        const mine=state.votes?.[ownSeat()],other=state.votes?.[1-ownSeat()];
+        primary($('ak-result-main'),mine?'等待好友 · 取消':other?'接受再战':'原阵容再战');
+        const edit=document.createElement('button');edit.className='ak-text-btn';edit.textContent='返回备战';
+        edit.onclick=()=>{apply('reset');setPage('loadout');};$('ak-result-main').after(edit);
+      }
+      if(!state.spectator && state.rules?.mode!=='survival'){
+        el.firstElementChild.textContent+='  ·  '+state.score.join(' : ');
+      }
+      const clips=document.createElement('div');clips.className='v-clips';
+      clips.innerHTML='<button>整场回放</button><button>最后一击</button>';
+      clips.children[0].onclick=()=>window.ArenaSeries.play(false);
+      clips.children[1].onclick=()=>window.ArenaSeries.play(true);
+      $('ak-result-alt').before(clips);
+    }
     if(mode==='over' && !isOnline()){
       const kit=document.createElement('button');
       kit.className='ak-text-btn';kit.textContent='调整装备';
@@ -208,7 +232,7 @@
       fx();
       if(mode==='exit'){confirmExit=false;result();}
       else if(mode==='over' && !isOnline()) apply('start');
-      else if(mode==='over'){apply('reset');setPage('loadout');}
+      else if(mode==='over'){if(state.spectator)mainMenu();else apply('rematch');}
       else $('pause').click();
     };
     $('ak-result-alt').onclick=()=>{
@@ -240,9 +264,12 @@
     $('ak-stage').dataset.page=which;body.dataset.arcadePage=which;
     for(const pane of shell.querySelectorAll('[data-pane]'))pane.hidden=pane.dataset.pane!==which;
     document.querySelector('.nav-current').innerHTML='<i></i>'+pageNames[which];
-    const modeStatus = state.cpu?'人机 · '+state.difficulty:isOnline() && state.ready?state.transport+' · P'+(ownSeat()+1)+(Number.isFinite(state.latency)?' · '+state.latency+' ms'+(state.jitter>=12?' · 抖动 '+state.jitter+' ms':''):''):'同屏对战';
+    const link=Number.isFinite(state.latency)?' · '+state.latency+' ms'+(state.jitter>=12?' · 抖动 '+state.jitter+' ms':'')+(state.delay?' · '+state.delay+'F':''):'';
+    const modeStatus = state.spectator?'观战':state.cpu?'人机 · '+state.difficulty:isOnline() && state.ready?state.transport+' · P'+(ownSeat()+1)+link:'同屏对战';
     $('ak-location').textContent=which==='fight'?stages[state.arena]+' · '+modeStatus:(which==='loadout'||which==='roster')?modeStatus:'';
     $('ak-back').hidden=true;
+    $('v-watch').hidden=state.role!=='host'||state.code?.[0]!=='P'||!['lobby','loadout','roster','fight'].includes(which);
+    $('v-watch').textContent=state.guests?'观战 '+state.guests+' / 3':'邀请观战';
     $('ak-match-exit').hidden=which!=='fight';
     $('ak-navkeys').hidden=which==='fight';
     if(changed) $('ak-navkeys').firstElementChild.innerHTML=which==='roster'?'<kbd>←</kbd><kbd>→</kbd> 选人':'<kbd>↑</kbd><kbd>↓</kbd> 选择';
@@ -259,7 +286,10 @@
   function sync(view) {
     if(!view)return;
     const was=state;state={...state,...view};
-    if(state.running){setPage('fight');return;}
+    if(state.running){
+      if($('rulebook').open)$('rulebook').close('cancel');
+      setPage('fight');return;
+    }
     confirmExit=false;
     if(state.online&&state.ready&&(page==='menu'||page==='lobby')){seat=ownSeat();setPage('roster');}
     else if(state.online&&!state.ready&&(state.invited||state.pending||state.inRoom||was.ready||page==='fight'))setPage('lobby');
@@ -286,7 +316,8 @@
   shell.querySelectorAll('[data-back]').forEach(b=>b.onclick=back);
   document.querySelector('.brand').onclick=e=>{e.preventDefault();if(page==='fight'){confirmExit=true;result();}else mainMenu();};
   document.addEventListener('keydown',e=>{
-    if($('guide').open || e.altKey||e.ctrlKey||e.metaKey||e.repeat)return;
+    if(window.ArenaSeries.active()){if(e.key==='Escape')window.ArenaSeries.end();return;}
+    if($('rulebook').open||$('guide').open || e.altKey||e.ctrlKey||e.metaKey||e.repeat)return;
     if(page==='fight') {
       if(!$('ak-result').hidden && e.key==='Enter' && !e.target.matches('button')) {
         e.preventDefault();e.stopImmediatePropagation();$('ak-result-main').click();return;

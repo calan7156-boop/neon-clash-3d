@@ -4,7 +4,7 @@
   const { create, step, weapons } = window.ArenaCombat;
   const icons = window.ArenaIcons;
   const sound = window.ArenaAudio;
-  const names = ['落日云城','雨夜街区','深空轨道'];
+  const names = ['落日云城','雨夜街区','深空轨道','雪夜神社','熔岩工厂','赛博天台'];
   const traits = {katana:'均衡',staff:'长距',twin:'速攻'};
   const actions = ['crouch','medium','heavy','grab','special','left','right','jump','attack','guard','dash'];
   const keysets = [
@@ -43,6 +43,44 @@
     depth.blur();
   };
   let arena = 0, gear = ['katana','katana'], chars = [0,1], skills = ['dash','step'];
+  const series=window.ArenaSeries;
+  const {lineup,cleanRules}=window.ArenaCombat;
+  const titles=['烬刃','青岚','紫电','曜影'];
+  let rules=cleanRules(),teams=[lineup(0),lineup(1)],delay=0,score=[0,0],scored=-1;
+  let spectator=false,recovering=false,votes=[false,false],guests=0;
+  const setup=()=>({arena,gear,chars,skills,rules,teams,score});
+  function configure(raw,selected,lag){
+    if(running||spectator)return;
+    delay=Math.min(4,Math.max(0,Math.round(lag)||0));
+    if(!online||room?.isHost)rules=cleanRules(raw,cpu);
+    teams=chars.map((id,i)=>lineup(id,canPick(i)?selected[i]:teams[i]));
+    if(online && !room?.isHost)send({type:'lineup',ids:teams[1]});
+    changeSetup();
+  }
+  function rematch(){
+    if(!online||spectator||state.phase!=='matchover'||recovering)return;
+    const seat=room.isHost?0:1;
+    votes[seat]=!votes[seat];
+    if(room.isHost)checkVotes();else send({type:'vote',roundId,value:votes[1]});
+    syncControls();
+  }
+  function checkVotes(){
+    send({type:'votes',roundId,votes});
+    if(votes.every(Boolean)){
+      guestReady=hostArmed=true;
+      startMatch();
+    }
+  }
+  async function watchLink(){
+    if(!room?.isHost||room.code[0]!=='P')return;
+    const url=new URL(location.href);url.search='';url.hash='';url.searchParams.set('watch',room.code);url.hash=room.watchKey;
+    try{
+      await navigator.clipboard.writeText(url.href);
+      const watch=$('v-watch');watch.textContent='观战链接已复制';
+      setTimeout(()=>window.ArcadeUI?.sync(view()),1800);
+    }
+    catch{window.prompt('复制观战链接',url.href);}
+  }
   let state = create(gear,arena,chars,skills);
   let guestReady = false, hostArmed = false, roundId = 0;
   let difficulty='标准', dummy=0, showBoxes=false, practiceDamage=0;
@@ -113,12 +151,12 @@
   function setInfo(text) { $('network-info').textContent = text; }
   function send(message) { if (room && ready) room.send(message); }
   function view() {
-    return {online,cpu,difficulty,transport:room?.transport||(ready?'直连':''),running,paused,phase:state.phase,role:room?(room.isHost?'host':'guest'):'local',
+    return {online,cpu,difficulty,rules,teams,delay,score,spectator,guests,recovering,votes:[...votes],transport:room?.transport||(ready?'直连':''),running,paused,phase:state.phase,role:room?(room.isHost?'host':'guest'):'local',
       ready,inRoom:!!room,pending,arena,gear:[...gear],chars:[...chars],skills:[...skills],
       guestReady,hostArmed,invited,latency,jitter:Math.round(jitter),code:room?.code||''};
   }
   function pushSetup() {
-    send({type:'setup',version:8,arena,gear,chars,skills,guestReady,hostArmed});
+    send({type:'setup',version:9,...setup(),guestReady,hostArmed});
   }
   function canPick(slot) {
     return (slot===0||slot===1) && (!running||state.phase==='matchover') && (!online || (ready && slot===(room.isHost?0:1)));
@@ -168,9 +206,11 @@
     });
   }
   function changeSetup(quiet = false) {
+    teams=chars.map((id,i)=>lineup(id,teams[i]));
+    if(online && room && !room.isHost && guestReady){guestReady=false;send({type:'ready',value:false});}
     if (!quiet) sound.play('select');
     if (!running) state = create(gear,arena,chars,skills);
-    if (room?.isHost) { if(quiet)guestReady=false;else hostArmed=false;pushSetup(); }
+    if (room?.isHost) { guestReady=hostArmed=false;pushSetup(); }
     else if (room) guestReady=false;
     syncControls(); updateHud();
   }
@@ -192,7 +232,7 @@
       row.querySelector('.weapon-kind').textContent = traits[gear[i]];
     });
     $('stage-name').textContent = names[arena]; $('stage-code').textContent = 'STAGE 0'+(arena+1);
-    $('arena-index').textContent = '0'+(arena+1)+' / 03';
+    $('arena-index').textContent = '0'+(arena+1)+' / 06';
     $('start').querySelector('strong').textContent = !running?'开始对战':state.phase==='matchover'?'再来一场':paused?'继续对战':'暂停对战';
     $('start').querySelector('span').innerHTML = icons.icon(locked&&!paused?'pause':'play');
     $('pause').hidden = online || !locked;
@@ -209,8 +249,8 @@
     $('room-code').textContent = room?.code || '';
     $('net-start').disabled = !ready || !room?.isHost || locked;
     $('net-start').querySelector('strong').textContent = !ready?'等待好友加入':locked?'正在对战':guest?'等待房主开始':running?'再来一场':'开始对战';
-    $('touch-deck').hidden = !touch || !running;
-    hud.forEach((el,i)=>{el.querySelector('.tagline strong').textContent=['烬刃','青岚','紫电','曜影'][chars[i]];});
+    $('touch-deck').hidden = !touch || !running || spectator;
+    hud.forEach((el,i)=>{el.querySelector('.tagline strong').textContent=titles[running?state.players[i].charId:chars[i]];});
     window.ArcadeUI?.sync(view());
   }
   const binding = (letters,text) => '<span class="binding"><span class="keys">'+letters.map(k=>'<kbd>'+k+'</kbd>').join('')+'</span>'+text+'</span>';
@@ -224,7 +264,7 @@
       $('control-rows').innerHTML = seats.map((seat,index) => '<div class="control-row p'+(seat+1)+'"><span class="player-label">P'+(seat+1)+'</span>'+groups[index].map((g,j)=>binding(g,labels[j])).join('')+'</div>').join('');
     }
     if (touch) window.ArenaTouch.build($('touch-deck'), seats, (i,action,pressed) => {
-      if (pressed && (!running || paused || state.phase==='matchover' || $('guide').open || $('ak-result')?.hidden===false)) return;
+      if (pressed && (spectator||recovering||!running || paused || state.phase==='matchover' || $('guide').open || $('ak-result')?.hidden===false)) return;
       if(action==='attack'){
         if(pressed){
           const p=state.players[online && room && !room.isHost?1:i];
@@ -239,6 +279,7 @@
     });
   }
   function reset() {
+    series.clear();votes=[false,false];
     historyInputs=[];lastReceived=0;thinkAt=0;
     running=false; paused=false; remote=fresh(); prevSnapshot=null; cue=''; clearInputs();
     guestReady=false;hostArmed=false;prediction=null;
@@ -248,14 +289,15 @@
     if (online && (!ready || !room?.isHost || !guestReady || !hostArmed)) return;
     if (running && state.phase!=='matchover') { togglePause(); return; }
     sound.unlock(); sound.play('start');
-    state=create(gear,arena,chars,skills); running=true; paused=false; cue=''; remote=fresh(); clearInputs();
+    series.clear();votes=[false,false];
+    state=create(gear,arena,chars,skills,practice()?{}:rules,teams);running=true; paused=false; cue=''; remote=fresh(); clearInputs();
     resetClock();frameId=0;thinkAt=0;practiceDamage=0;
     if(practice()){
       state.phase='fight';state.phaseTime=0;state.players[0].x=436;state.players[1].x=564;
     }
     roundId++; guestReady=false;hostArmed=false;prediction=null;
     lastFrame=performance.now(); snapshotAt=0; hudCache='';
-    send({type:'start',arena,gear,chars,skills,state,roundId}); syncControls(); updateHud();
+    send({type:'start',...setup(),state,roundId}); syncControls(); updateHud();
     document.activeElement?.blur();
     if (touch) $('cabinet').scrollIntoView({block:'nearest'});
   }
@@ -308,23 +350,31 @@
     });
   }
   function updateHud() {
+    if(running && !series.active() && state.phase==='matchover'&&scored!==roundId){
+      scored=roundId;
+      if(state.winner>=0 && !spectator)score[state.winner]++;
+    }
+    series.tag(state,score,spectator);
     updateLab();if(running)updateMeters();
     const timer=Math.ceil(state.timeLeft);
     const round=state.round;
     const phase=!running?'ready':paused?'paused':state.phase;
     const count=Math.ceil(state.phaseTime);
-    const opening=!practice() && phase==='fight' && state.timeLeft>59.66;
+    const opening=!practice() && phase==='fight' && state.timeLeft>state.rules.time-.34;
     const cache=[roundId,state.players[0].hp,state.players[1].hp,state.scores,round,phase,timer,count,opening,state.winner].join(',');
     if (cache===hudCache) return;
     hudCache=cache;
     window.ArenaHealth.update(hud,state,{running,matchId:roundId});
     hud.forEach((el,i) => {
+      el.querySelector('.tagline strong').textContent=titles[state.players[i].charId];
+      const points=el.querySelector('.points'),count=state.rules.mode==='relay'?3:2;
+      if(points.children.length!==count)points.innerHTML='<i></i>'.repeat(count);
       [...el.querySelectorAll('.points i')].forEach((p,j)=>p.classList.toggle('won',state.scores[i]>j));
     });
     $('clock').textContent=practice()?'∞':String(timer).padStart(2,'0');
     $('round').textContent='ROUND '+String(round).padStart(2,'0');
     const victor=cpu && state.winner===1?'CPU':'P'+(state.winner+1);
-    const outcome=state.winner<0?'平局':victor+' 获胜';
+    const outcome=state.rules.mode==='survival'&&state.phase==='matchover'?'生存 · '+state.scores[0]+' 胜':state.winner<0?'平局':victor+' 获胜';
     const labels = {
       paused:['PAUSED','已暂停','已暂停'],
       countdown:['ROUND '+String(round).padStart(2,'0'),'READY','准备开战'],
@@ -338,7 +388,7 @@
     if (message) { plate.firstElementChild.textContent=message[0]; plate.lastElementChild.textContent=message[1]; }
     setStatus(message?.[2] || (phase==='fight'?'对战进行中':online&&ready?'好友已就位':'准备就绪'));
     const newCue=phase+':'+round+(phase==='countdown'?':'+count:'');
-    if (cue!==newCue) {
+    if (!series.active() && cue!==newCue) {
       cue=newCue;
       if (phase==='countdown' && count>0) sound.play('countdown');
       if (phase==='fight') sound.play('start');
@@ -348,7 +398,7 @@
     }
   }
   function transmitInput(force=false) {
-    if (!running || !online || !ready || !room || room.isHost || state.phase==='matchover') return;
+    if (spectator || recovering || !running || !online || !ready || !room || room.isHost || state.phase==='matchover') return;
     const input=playerInputs(0), now=performance.now();
     const bits=actions.reduce((v,a,i)=>v|(input[a]?1<<i:0),0);
     const pending=historyInputs.length && historyInputs.at(-1).id>ack;
@@ -357,7 +407,7 @@
     if(force || bits!==lastInput || !pending || now-historyInputs.at(-1).at>170){
       lastInput=bits;
       const estimate=clockOrigin===null?0:Math.round((now-clockOrigin)*HZ/1000);
-      const tick=Math.max(estimate,(historyInputs.at(-1)?.tick??-1)+1);
+      const tick=Math.max(estimate+delay*2,(historyInputs.at(-1)?.tick??-1)+1);
       historyInputs.push({id:++inputId,tick,bits,input,at:now});
       if(historyInputs.length>90)historyInputs.shift();
     }
@@ -385,10 +435,14 @@
     const whiff=t>=w.windup+w.active && t<w.windup+w.active+w.recovery-.06;
     const wave=state.waves.some(x=>x.player===0 && Math.abs(x.x-bot.x)<125);
     const roll=Math.random(),chance=()=>Math.random();
-    const level={'入门':0,'标准':1,'困难':2,'大师':3}[difficulty]??1;
+    const level=state.rules.mode==='survival'?Math.min(3,Math.floor(state.scores[0]/2)):({'入门':0,'标准':1,'困难':2,'大师':3}[difficulty]??1);
     let delay=[205,115,94,72][level]+chance()*[105,80,56,43][level];
     cpuInput={};
-    if(human.y<340 && human.vy>0 && d<normal(bot,'rise').reach+15 && roll<.34+level*.19){
+    if(bot.blockTime && bot.energy>=40 && d<145 && roll<level*.13){
+      cpuInput={guard:true,dash:true};
+    }else if(bot.falling && bot.vy>0 && roll<level*.22){
+      cpuInput={jump:true,[back]:true};
+    }else if(human.y<340 && human.vy>0 && d<normal(bot,'rise').reach+15 && roll<.34+level*.19){
       cpuInput={crouch:true,heavy:true};
     }else if(bot.grabbed && roll<.16+.16*level)cpuInput.grab=true;
     else if(bot.down && bot.down<.47 && roll<.52)cpuInput={[back]:true,dash:true};
@@ -436,9 +490,15 @@
   // Inputs are transitions on the same 120 Hz clock as combat. The host owns
   // the result, but late packets replace only the ticks they actually cover.
   const HZ=120, BACKLOG=16, timeline=[], scheduled=new Map();
+  const hostTransitions=new Map();
+  let knownTick=0,anchorHeld={},anchorFuture=[],lastHostBits=-1;
+  const bitsFor=input=>actions.reduce((bits,key,i)=>bits|(input[key]?1<<i:0),0);
+  const fromBits=value=>Object.fromEntries(actions.map((key,i)=>[key,!!(value&(1<<i))]));
   let tickNo=0, remainder=0, dirty=Infinity, newest=0, previousTick=-1;
   let clockOrigin=null, jitter=0, lastRemoteAt=0;
   function resetClock(){
+    hostQueue.length=0;predictedTick=0;predictedInput={};remoteInput={};futureInputs=[];
+    knownTick=0;lastHostBits=-1;anchorHeld={};anchorFuture=[];hostTransitions.clear();
     tickNo=ack=newest=remainder=0;previousTick=-1;dirty=Infinity;
     clockOrigin=null;timeline.length=0;scheduled.clear();lastRemoteAt=0;
     remote=fresh();historyInputs=[];inputId=0;sentAt=0;lastInput='';
@@ -450,9 +510,9 @@
          !Number.isSafeInteger(item.tick) || !Number.isInteger(item.bits) ||
          item.bits<0 || item.bits>=(1<<actions.length))continue;
       newest=item.id;
-      const input=Object.fromEntries(actions.map((a,i)=>[a,!!(item.bits & (1<<i))]));
+      const input=fromBits(item.bits);
       const earliest=timeline[0]?.tick??tickNo;
-      const tick=Math.min(tickNo+6,Math.max(earliest,previousTick+1,item.tick));
+      const tick=Math.min(tickNo+12,Math.max(earliest,previousTick+1,item.tick));
       previousTick=tick;
       scheduled.set(tick,{input,id:item.id});
       if(tick<tickNo)dirty=Math.min(dirty,tick);
@@ -488,12 +548,18 @@
     }
     remainder+=dt*HZ;
     while(remainder>=1-1e-8){
-      const frame={tick:tickNo++,local,timeout:now-lastRemoteAt>700};
+      const bits=bitsFor(local);
+      if(bits!==lastHostBits){
+        lastHostBits=bits;
+        send({type:'hostKeys',roundId,tick:tickNo+delay*2,bits});
+      }
+      hostQueue.push(local);
+      const frame={tick:tickNo++,local:hostQueue.length>delay*2?hostQueue.shift():fresh(),timeout:now-lastRemoteAt>700};
       runTick(frame);events.push(...frame.events);timeline.push(frame);
       remainder-=1;
       local=playerInputs(0);
       localImpulses[0]=fresh();
-      while(timeline.length>BACKLOG || (state.phase!=='fight' && timeline.length)){
+      while(timeline.length>BACKLOG || (state.phase!=='fight' && state.phase!=='roundover' && timeline.length)){
         scheduled.delete(timeline.shift().tick);
       }
     }
@@ -501,7 +567,7 @@
   }
 
   function simulate(now,dt) {
-    if (!running || paused || state.phase==='matchover') return;
+    if (recovering||spectator||!running || paused || state.phase==='matchover') return;
     if ($('ak-result')?.hidden===false && !online) return;
     if (online && !room?.isHost) { transmitInput(); return; }
     const p1=withPresses(playerInputs(0),localImpulses[0]);
@@ -520,7 +586,8 @@
     if(!online)localImpulses=[fresh(),fresh()];
     events.forEach(e => sound.play(e.type,e.player));
     if (online && (now-snapshotAt>=(room?.transport==='直连'?29:45) || events.length || state.phase==='matchover')) {
-      snapshotAt=now; send({type:'frame',state,events,roundId,frameId:++frameId,tick:tickNo,ack});
+      snapshotAt=now; send({type:'frame',state,events,roundId,frameId:++frameId,tick:tickNo,ack,
+        held:timeline.at(-1)?.local||{},future:hostQueue.slice()});
     }
   }
   function withPresses(held,presses) {
@@ -529,23 +596,79 @@
     if(presses.special)result.artDir=presses.artDir;
     return result;
   }
+  // Replay both sides from a checkpoint, including host inputs queued for delay.
+  let predictedTick=0,predictedInput={},remoteInput={},futureInputs=[];
+  const hostQueue=[];
+  function rewindPrediction(now){
+    prediction=structuredClone(state);predictedTick=knownTick;
+    remoteInput=anchorHeld;futureInputs=anchorFuture.slice();
+    predictedInput=historyInputs[0]?.id<=ack?historyInputs[0].input:{};
+    advancePrediction(now);
+  }
+  function advancePrediction(now){
+    if(!prediction || clockOrigin===null || prediction.phase!=='fight')return;
+    const end=Math.min(predictedTick+24,Math.round((now-clockOrigin)*HZ/1000));
+    while(predictedTick<end){
+      for(const event of historyInputs){
+        if(event.tick>predictedTick)break;
+        predictedInput=event.input;
+      }
+      if(futureInputs.length)remoteInput=futureInputs.shift();
+      if(hostTransitions.has(predictedTick))remoteInput=hostTransitions.get(predictedTick);
+      step(prediction,[remoteInput,predictedInput],1/HZ);
+      predictedTick++;
+    }
+  }
+  function watchFrame(msg){
+    if(!spectator||!validState(msg.state)||!validSetup(msg)||!Number.isSafeInteger(msg.roundId))return;
+    if(running && msg.roundId<roundId)return;
+    const first=!running||roundId!==msg.roundId;
+    if(first){series.clear();lastReceived=0;}
+    if(!first && msg.sequence<=lastReceived)return;
+    lastReceived=msg.sequence;roundId=msg.roundId;readSetup(msg);
+    arena=msg.arena;gear=msg.gear;state=msg.state;running=ready=true;pending=false;paused=false;
+    if(first){hudCache='';cue='';series.banner('');syncControls();}
+    updateHud();
+  }
+  async function watchRoom(code,key){
+    mode(true);spectator=true;pending=true;syncControls();setInfo('正在连接观战席…');
+    const id=++attempt;
+    try{
+      const link=await window.ArenaNetwork.observe(code,key,{
+        onMessage:m=>{if(id===attempt)watchFrame(m);},
+        onStatus:t=>{if(id===attempt)setInfo(t);},
+        onClose:t=>{if(id===attempt)leaveRoom(t);}
+      });
+      if(id===attempt){room=link;syncControls();}else link.close();
+    }catch{leaveRoom('无法进入观战席');}
+  }
+  let sequence=0;
+  function restoreConnection(lost){
+    recovering=lost;series.banner(lost?'连接中断 · 正在重连':'');
+    if(lost){clearInputs();return;}
+    lastFrame=performance.now();
+    if(room?.isHost){
+      if(running){
+        resetClock();frameId=0;clearInputs();
+        send({type:'start',...setup(),state,roundId,resume:true,votes});
+      }else pushSetup();
+    }
+    syncControls();
+  }
   function frame(now) {
     const dt=Math.min(.10,Math.max(0,(now-lastFrame)/1000)); lastFrame=now;
     simulate(now,dt);
-    if (ready && now-lastPing>1100) {lastPing=now;send({type:'ping',at:now});}
-    let imageState=state;
-    if (online && room && !room.isHost && running && prevSnapshot && state.phase==='fight') {
-      const alpha=Math.min(1,(now-guestAt)/interval);
-      const ahead=Math.min(.065,Math.max(0,(now-guestAt-interval)/1000));
-      imageState={...state,players:state.players.map((p,i) => {
-        const old=prevSnapshot.players[i];return {...p,x:Math.max(27,Math.min(973,old.x+(p.x-old.x)*alpha+p.speed*ahead)),y:old.y+(p.y-old.y)*alpha};
-      })};
-      if(prediction && now-guestAt<260 && state.phase==='fight'){
-        step(prediction,[{},withPresses(playerInputs(0),localImpulses[0])],dt);
-        localImpulses[0]=fresh();
-        const predicted=prediction.players[1];
-        imageState.players[1]={...predicted,hp:state.players[1].hp,flash:state.players[1].flash};
-      }
+    if (ready && !spectator && !recovering && now-lastPing>1100) {lastPing=now;send({type:'ping',at:now});}
+    const clip=series.playback(dt);
+    let imageState=clip||state;
+    if(running && !practice() && !recovering && !paused && !clip){
+      series.record(state,now);
+    }
+    if(running && guests && room?.broadcast)room.broadcast({type:'spectate',...setup(),state,roundId,sequence:++sequence});
+    if (!clip && !spectator && !recovering && online && room && !room.isHost && running && prediction && state.phase==='fight' && now-guestAt<200){
+      advancePrediction(now);
+      if(prediction.phase==='fight')imageState=prediction;
+      localImpulses[0]=fresh();
     }
     const t=reducedMotion&&!running?0:now/1000;
     const page=window.ArcadeUI?.screen();
@@ -565,21 +688,27 @@
         window.ArenaTouch.cooldowns(fighters.map(p=>p.dashCool/(moves[p.skill]||moves.dash).cooldown),fighters);
       }
     }
-    updateHud();
+    if(clip){
+      const live=state;state=clip;
+      updateHud();state=live;
+    }else updateHud();
     requestAnimationFrame(frame);
   }
   function mode(value,solo=false) {
     if (pending || room || (running && state.phase!=='matchover')) return;
+    score=[0,0];scored=-1;rules=cleanRules();delay=0;teams=chars.map(c=>lineup(c));
     cpu=solo;online=value; setInfo(''); reset(); buildGuides(); sound.play('select');
   }
   function validGear(value){return Array.isArray(value)&&value.length===2&&value.every(v=>typeof v==='string'&&Object.hasOwn(weapons,v));}
   function validSetup(msg){return validGear(msg.gear)&&Number.isInteger(msg.arena)&&msg.arena>=0&&msg.arena<names.length;}
   function validState(s) {
-    return s && Array.isArray(s.waves) && s.waves.length<=4 && s.waves.every(w=>w && Number.isFinite(w.x) && Number.isFinite(w.y) && (w.player===0||w.player===1)) && Array.isArray(s.players) && s.players.length===2 && s.players.every(p=>p && Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.hp)&&Number.isInteger(p.charId)&&p.charId>=0&&p.charId<4&&Number.isFinite(p.poise)&&p.held&&Number.isFinite(p.energy)&&Number.isFinite(p.artCool)&&Object.hasOwn(window.ArenaCombat.skills,p.skill)&&Object.hasOwn(weapons,p.weapon)) && Array.isArray(s.effects) && s.effects.length<300 && Array.isArray(s.scores) && s.scores.length===2 && ['fight','countdown','roundover','matchover'].includes(s.phase) && Number.isFinite(s.timeLeft) && Number.isFinite(s.phaseTime);
+    return s && s.rules && Number.isFinite(s.rules.hp) && Object.hasOwn(window.ArenaCombat.formats,s.rules.mode) &&
+      Number.isInteger(s.arena)&&s.arena>=0&&s.arena<names.length && Array.isArray(s.scores)&&s.scores.length===2 &&
+      (!s.film || [0,1].includes(s.film.i)&&[0,1,2,3].includes(s.film.id)) && Array.isArray(s.waves) && s.waves.length<=4 && s.waves.every(w=>w && Number.isFinite(w.x) && Number.isFinite(w.y) && (w.player===0||w.player===1)) && Array.isArray(s.players) && s.players.length===2 && s.players.every(p=>p && Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.hp)&&Number.isInteger(p.charId)&&p.charId>=0&&p.charId<4&&Number.isFinite(p.poise)&&p.held&&Number.isFinite(p.energy)&&Number.isFinite(p.artCool)&&Object.hasOwn(window.ArenaCombat.skills,p.skill)&&Object.hasOwn(weapons,p.weapon)) && Array.isArray(s.effects) && s.effects.length<300 && Array.isArray(s.scores) && s.scores.length===2 && ['fight','countdown','roundover','matchover'].includes(s.phase) && Number.isFinite(s.timeLeft) && Number.isFinite(s.phaseTime);
   }
   function receive(msg) {
     if (!room || !msg || typeof msg!=='object') return;
-    if ((msg.type==='setup'||msg.type==='hello') && msg.version!==8) {
+    if ((msg.type==='setup'||msg.type==='hello') && msg.version!==9) {
       leaveRoom('双方游戏版本不同，请刷新页面后重新开房。');
       return;
     }
@@ -590,6 +719,9 @@
       latency=latency===null?sample:Math.round(.65*latency+.35*sample);
       window.ArcadeUI?.sync(view());return;
     }
+    if(msg.type==='votes'&&!room.isHost&&msg.roundId===roundId&&Array.isArray(msg.votes)){
+      votes=[!!msg.votes[0],!!msg.votes[1]];syncControls();return;
+    }
     if(msg.type==='lobby' && running && state.phase==='matchover'){reset();return;}
     if (room.isHost) {
       if(msg.type==='input' && msg.roundId===roundId)receiveInputs(msg);
@@ -597,10 +729,18 @@
         gear[1]=msg.id; changeSetup(true);
       }
       const editable=!running||state.phase==='matchover';
+      if(msg.type==='vote' && state.phase==='matchover' && msg.roundId===roundId){votes[1]=!!msg.value;checkVotes();syncControls();return;}
+      if(msg.type==='lineup' && editable){teams[1]=lineup(chars[1],msg.ids);changeSetup(true);}
       if (msg.type==='character' && editable && Number.isInteger(msg.value) && msg.value>=0 && msg.value<4){chars[1]=msg.value;changeSetup(true);}
       if (msg.type==='skill' && editable && ['dash','step'].includes(msg.value)){skills[1]=msg.value;changeSetup(true);}
       if (msg.type==='ready' && editable){guestReady=msg.value===true;pushSetup();syncControls();if(guestReady&&hostArmed)startMatch();}
       if(msg.type==='hello') pushSetup();
+      return;
+    }
+    if(msg.type==='hostKeys' && running && msg.roundId===roundId && Number.isSafeInteger(msg.tick) &&
+       msg.tick>=knownTick && msg.tick<=knownTick+64 && Number.isInteger(msg.bits)){
+      hostTransitions.set(msg.tick,fromBits(msg.bits));
+      if(msg.tick<predictedTick && state.phase==='fight')rewindPrediction(performance.now());
       return;
     }
     if (msg.type==='setup' && validSetup(msg) && (!running||state.phase==='matchover')) {
@@ -608,7 +748,8 @@
     }
     if (msg.type==='start' && validSetup(msg) && validState(msg.state)) {
       arena=msg.arena; gear=[...msg.gear];readSetup(msg);roundId=msg.roundId; state=msg.state; prevSnapshot=null;prediction=null;
-      lastReceived=0;resetClock();interval=40;guestAt=0;
+      if(!msg.resume)series.clear();
+      votes=msg.resume&&Array.isArray(msg.votes)?msg.votes:[false,false];lastReceived=0;resetClock();interval=40;guestAt=0;
       running=true; paused=false; clearInputs(); hudCache=''; syncControls(); updateHud();
       if(touch) $('cabinet').scrollIntoView({block:'nearest'});
     } else if (running && msg.type==='frame' && msg.roundId===roundId && validState(msg.state)) {
@@ -626,29 +767,29 @@
       if(guestAt)interval=Math.max(16,Math.min(85,interval*.75+(now-guestAt)*.25));
       prevSnapshot=state;guestAt=now;state=msg.state;
       if(prevSnapshot.round!==state.round || prevSnapshot.phase!==state.phase)prevSnapshot=state;
-      prediction=structuredClone(state);
+      knownTick=msg.tick;
+      for(const tick of hostTransitions.keys())if(tick<knownTick)hostTransitions.delete(tick);
       if (state.phase==='fight') {
         while(historyInputs.length>1 && historyInputs[1].id<=ack)historyInputs.shift();
-        const end=Math.min(msg.tick+20,Math.round((now-clockOrigin)*HZ/1000));
-        let index=0,held={};
-        for(let n=msg.tick;n<end;n++){
-          while(index<historyInputs.length && historyInputs[index].tick<=n)held=historyInputs[index++].input;
-          step(prediction,[{},held],1/HZ);
-        }
+        anchorHeld=msg.held||{};anchorFuture=Array.isArray(msg.future)?msg.future.slice(0,8):[];
+        rewindPrediction(now);
       }
       updateHud();
     }
   }
   function readSetup(msg) {
+    rules=cleanRules(msg.rules);
+    if(Array.isArray(msg.score)&&msg.score.length===2&&msg.score.every(Number.isSafeInteger))score=[...msg.score];
     if(Array.isArray(msg.chars)&&msg.chars.length===2&&msg.chars.every(c=>Number.isInteger(c)&&c>=0&&c<4))chars=[...msg.chars];
     if(Array.isArray(msg.skills)&&msg.skills.length===2&&msg.skills.every(s=>['dash','step'].includes(s)))skills=[...msg.skills];
+    teams=chars.map((id,i)=>lineup(id,msg.teams?.[i]));
     guestReady=msg.guestReady===true;hostArmed=msg.hostArmed===true;
   }
   function eraseRoomParam(){
-    try {const url=new URL(location.href);url.searchParams.delete('room');history.replaceState(null,'',url);} catch {}
+    try {const url=new URL(location.href);url.searchParams.delete('room');if(url.searchParams.has('watch')){url.searchParams.delete('watch');url.hash='';}history.replaceState(null,'',url);} catch {}
   }
   function leaveRoom(reason='已离开房间') {
-    invited=false;attempt++;const old=room;room=null;pending=false;ready=false;latency=null;jitter=0;invite='';old?.close();eraseRoomParam();
+    spectator=recovering=false;guests=0;series.banner('');invited=false;attempt++;const old=room;room=null;pending=false;ready=false;latency=null;jitter=0;invite='';old?.close();eraseRoomParam();
     reset(); buildGuides(); setInfo(reason);
   }
   async function openRoom(code) {
@@ -662,12 +803,14 @@
       if(!room){earlyReady=true;return;}
       ready=true;setInfo(room.isHost?'好友已加入，可以开始对战。':'已加入房间，由房主开始对战。');
       syncControls();buildGuides();setStatus('好友已就位');sound.play('select');
-      if(room.isHost) pushSetup(); else send({type:'hello',version:8});
+      if(room.isHost) pushSetup(); else send({type:'hello',version:9});
       inbox.splice(0).forEach(receive);
     }
     const callbacks={
       onStatus:text=>{if(current===attempt)setInfo(text);},
       onReady:connected,
+      onRecover:lost=>{if(current===attempt)restoreConnection(lost);},
+      onViewers:n=>{if(current===attempt){guests=n;syncControls();}},
       onMessage:msg=>{if(current===attempt){if(room)receive(msg);else if(inbox.length<12)inbox.push(msg);}},
       onClose:reason=>{if(current===attempt)leaveRoom(reason||'好友已离开，房间已关闭。');}
     };
@@ -729,6 +872,7 @@
   document.addEventListener('pointerdown',()=>sound.unlock(),{passive:true});
   document.addEventListener('keydown',e=>{
     sound.unlock();
+    if(series.active()||spectator||recovering||$('rulebook').open)return;
     if($('guide').open || e.ctrlKey || e.altKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))return;
     if (window.ArcadeUI && window.ArcadeUI.screen()!=='fight') return;
     if(practice() && e.code==='KeyR' && !e.repeat){$('lab-reset').click();return;}
@@ -745,11 +889,13 @@
   document.addEventListener('visibilitychange',()=>{if(document.hidden){clearInputs();if(running&&!online&&!paused&&state.phase!=='matchover')togglePause();}lastFrame=performance.now();});
   setInterval(()=>{if(document.hidden&&online&&ready&&running){const now=performance.now();simulate(now,Math.min(.25,(now-lastFrame)/1000));lastFrame=now;}},50);
   window.addEventListener('pagehide',()=>room?.close());
-  window.ArcadeGame={view,mode,difficulty(value){if(cpu&&!running){difficulty=value;syncControls();}},releaseInputs:clearInputs,character:(slot,id)=>pick('character',slot,id),skill:(slot,id)=>pick('skill',slot,id),
+  window.ArcadeGame={view,mode,configure,rematch,watchLink,refreshHud(){hudCache='';updateHud();},difficulty(value){if(cpu&&!running){difficulty=value;syncControls();}},releaseInputs:clearInputs,character:(slot,id)=>pick('character',slot,id),skill:(slot,id)=>pick('skill',slot,id),
     guestReady:v=>confirmSeat(false,v),hostArmed:v=>confirmSeat(true,v),start:startMatch,leave:leaveRoom,
     reset(){if(online){if(!running||state.phase!=='matchover')return;send({type:'lobby'});}reset();}
   };
   icons.refresh();buildSelectors();buildGuides();syncControls();soundUI();requestAnimationFrame(frame);
   const incoming=new URLSearchParams(location.search).get('room');
-  if(incoming){mode(true);$('room-input').value=incoming.toUpperCase().slice(0,6);openRoom(incoming.trim().toUpperCase());}
+  const watch=new URLSearchParams(location.search).get('watch');
+  if(/^P[A-Z2-9]{5}$/.test(watch||'') && /^#[a-f0-9]{32}$/.test(location.hash))watchRoom(watch,location.hash.slice(1));
+  else if(incoming){mode(true);$('room-input').value=incoming.toUpperCase().slice(0,6);openRoom(incoming.trim().toUpperCase());}
 })();
